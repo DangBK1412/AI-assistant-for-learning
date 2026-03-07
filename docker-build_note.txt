@@ -1,0 +1,7 @@
+1. build lần đầu:
+docker compose build
+2. chạy file
+docker compose up --build # nếu có sửa code
+docker compose up # ko sửa dockerfile
+3. xóa container
+docker compose down -v

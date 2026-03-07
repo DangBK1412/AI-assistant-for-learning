@@ -1,0 +1,8 @@
+# register
+{
+    "username": "teacher_01",
+    "password": "mysecretpassword",
+    "fullname": "Nguyễn Văn A",
+    "email": "teacher01@gmail.com",
+    "role": "teacher"
+}

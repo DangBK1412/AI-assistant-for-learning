@@ -1,0 +1,53 @@
+services:
+  postgres: 
+    image: postgres:15-alpine
+    container_name: math_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ${DB_NAME}
+    ports:
+      - "5433:5432" # left side is host port, right side is container port
+    volumes: # todo: may put the migration into go code instead of here
+      - pgdata:/var/lib/postgresql/data
+      - ./math-assistant-database/sql/postgres/migrations:/docker-entrypoint-initdb.d # run migration scripts
+
+  core-backend:
+    build: ./math-assistant-backend/core-backend
+    container_name: go_core
+    restart: unless-stopped
+    volumes:
+      - uploads_data:/app/uploads
+    environment:
+      - DB_HOST=postgres
+      - DB_PORT=${DB_PORT}
+      - DB_USER=${DB_USER}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - DB_NAME=${DB_NAME}
+      - DB_SSLMODE=${DB_SSLMODE}
+      - AI_SERVICE_URL=http://ai-service:8000
+      - AI_INTERNAL_SERVICE_KEY=${AI_INTERNAL_SERVICE_KEY}
+    depends_on:
+      - postgres
+    ports:
+      - "8080:8080"
+
+  ai-service:
+    build: ./math-assistant-backend/ai-service
+    container_name: python_ai
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+  
+  frontend:
+    build: ./math-assistant-frontend
+    container_name: react_frontend
+    restart: unless-stopped
+    ports:
+      - "80:80"
+
+# save data postgres
+volumes:
+  pgdata:
+  uploads_data:
