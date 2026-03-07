@@ -172,7 +172,7 @@ func (h *Handler) Login(c *gin.Context) {
 
 // GET /auth/me
 func (h *Handler) Me(c *gin.Context) {
-	userID := c.GetInt("userID")
+	userID := c.GetUint("userID")
 
 	user, err := getUserByID(h.svc, userID)
 	if err != nil {
@@ -211,7 +211,7 @@ func (h *Handler) UpdatePassword(c *gin.Context) {
 		return
 	}
 
-	userID := c.GetInt("userID")
+	userID := c.GetUint("userID")
 	err := h.svc.UpdatePassword(userID, req.OldPassword, req.NewPassword)
 	if err != nil {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})

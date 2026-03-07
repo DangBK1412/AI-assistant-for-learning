@@ -24,7 +24,7 @@ func NewService(repo *Repository, academicService *academic.Service) *Service {
 	return &Service{repo: repo, academicService: academicService}
 }
 
-func getUserByID(s *Service, userID int) (*models.User, error) {
+func getUserByID(s *Service, userID uint) (*models.User, error) {
 	return s.repo.GetUserByID(userID)
 }
 
@@ -114,7 +114,7 @@ func (s *Service) Login(username, password string) (string, error) {
 	return token, nil
 }
 
-func (s *Service) ResetPassword(userID int, newPassword string) error {
+func (s *Service) ResetPassword(userID uint, newPassword string) error {
 	user, err := s.repo.GetUserByID(userID)
 	if err != nil {
 		return errors.New("user not found")
@@ -129,7 +129,7 @@ func (s *Service) ResetPassword(userID int, newPassword string) error {
 	return s.repo.UpdateUser(user)
 }
 
-func (s *Service) UpdatePassword(userID int, oldPassword, newPassword string) error {
+func (s *Service) UpdatePassword(userID uint, oldPassword, newPassword string) error {
 	user, err := s.repo.GetUserByID(userID)
 	if err != nil {
 		return errors.New("user not found")

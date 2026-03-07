@@ -1,7 +1,7 @@
 import axios from "axios";
 import api from "./api";
 
-const API_URL = import.meta.env.VITE_BACKEND_API_URL || 'http://localhost:8080/api/v1';
+const API_URL = import.meta.env.VITE_BACKEND_API_URL;
 
 const API_UNVERIFY = axios.create({
   baseURL: API_URL,
@@ -35,7 +35,7 @@ export const authService = {
   getMe: async () => {
     const token = localStorage.getItem("token");
 
-    const res = await api.get("/me", {
+    const res = await api.get("auth/me", {
       headers: {
         Authorization: `Bearer ${token}`,
       },

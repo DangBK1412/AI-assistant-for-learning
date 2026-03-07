@@ -5,7 +5,7 @@ import { learningResourceService } from '../services/learning-rsc';
 /* =======================
     Types
 ======================= */
-type Grade = 10 | 11 | 12 | number;
+type Grade = 6 | 7 | 8 | 9 | number;
 
 interface Lesson {
   id: number;
@@ -19,7 +19,7 @@ interface Lesson {
 ======================= */
 const Lessons: React.FC = () => {
   // 1. Quản lý State cho dữ liệu thực tế
-  const [selectedGrade, setSelectedGrade] = useState<Grade>(10);
+  const [selectedGrade, setSelectedGrade] = useState<Grade>(6);
   const [lessons, setLessons] = useState<Lesson[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
   
@@ -29,7 +29,7 @@ const Lessons: React.FC = () => {
     totalPages: 1
   });
 
-  const grades: Grade[] = [10, 11, 12];
+  const grades: Grade[] = [6, 7, 8, 9];
 
   // 2. Hàm gọi API
   const fetchLessons = async (grade: number, page: number) => {

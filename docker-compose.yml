@@ -12,6 +12,8 @@ services:
     volumes: # todo: may put the migration into go code instead of here
       - pgdata:/var/lib/postgresql/data
       - ./math-assistant-database/sql/postgres/migrations:/docker-entrypoint-initdb.d # run migration scripts
+    networks:
+      - math-network
 
   core-backend:
     build: ./math-assistant-backend/core-backend
@@ -32,20 +34,36 @@ services:
       - postgres
     ports:
       - "8080:8080"
+    networks:
+      - math-network
 
   ai-service:
     build: ./math-assistant-backend/ai-service
     container_name: python_ai
     restart: unless-stopped
-    ports:
-      - "8000:8000"
+    # ports:
+    #   - "8000:8000"
+    networks:
+        - math-network
   
   frontend:
-    build: ./math-assistant-frontend
-    container_name: react_frontend
-    restart: unless-stopped
-    ports:
-      - "80:80"
+      build:
+        context: ./math-assistant-frontend 
+        dockerfile: Dockerfile
+        args:
+          - VITE_BACKEND_API_URL=${VITE_BACKEND_API_URL}
+      container_name: react_frontend
+      restart: unless-stopped
+      ports:
+        - "80:80"
+      networks:
+        - math-network
+      depends_on:
+        - core-backend
+
+networks:
+  math-network:
+    driver: bridge
 
 # save data postgres
 volumes:
