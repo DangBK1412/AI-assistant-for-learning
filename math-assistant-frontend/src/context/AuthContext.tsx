@@ -6,11 +6,11 @@ import {
   type ReactNode,
 } from 'react';
 import { authService } from '../services/auth';
+import Cookies from 'js-cookie';
 
 /* =======================
-   Types
+    Types
 ======================= */
-
 type User = {
   id: number;
   name: string;
@@ -20,11 +20,7 @@ type User = {
 type AuthContextType = {
   user: User | null;
   loading: boolean;
-  login: (
-    username: string,
-    password: string,
-    // role?: User['role']
-  ) => Promise<boolean>;
+  login: (username: string, password: string) => Promise<boolean>;
   logout: () => void;
 };
 
@@ -32,71 +28,67 @@ type AuthProviderProps = {
   children: ReactNode;
 };
 
-/* =======================
-   Context
-======================= */
-
 const AuthContext = createContext<AuthContextType | null>(null);
 
 /* =======================
-   Provider
+    Provider
 ======================= */
-
 export const AuthProvider = ({ children }: AuthProviderProps) => {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
 
+  // 1. Kiểm tra trạng thái đăng nhập khi khởi tạo App hoặc F5
   useEffect(() => {
-    try {
-      const savedUser = localStorage.getItem('user');
+    const initAuth = async () => {
+      const token = Cookies.get('token');
 
-      if (savedUser && savedUser !== 'undefined') {
-        const parsed = JSON.parse(savedUser);
-        setUser(parsed as User);
+      if (!token) {
+        setUser(null);
+        setLoading(false);
+        return;
       }
-    } catch {
-      localStorage.removeItem('user');
-    } finally {
-      setLoading(false);
-    }
+
+      // Nếu có token, luôn gọi API để lấy thông tin User mới nhất
+      try {
+        const userData = await authService.getMe();
+        setUser(userData);
+      } catch (err) {
+        console.error("Xác thực thất bại hoặc Token hết hạn");
+        logout(); // Xóa cookie và đưa user về null
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    initAuth();
   }, []);
 
-  const login = async (
-    username: string,
-    password: string,
-    // _role: User['role'] = 'student'
-  ): Promise<boolean> => {
+  // 2. Hàm Login
+  const login = async (username: string, password: string): Promise<boolean> => {
     try {
-      // CODE THẬT (khi có backend)
       const { token } = await authService.login({ username, password });
 
-      localStorage.setItem('token', token);
+      // Lưu Token vào Cookie (JS có thể truy cập nếu không có flag HttpOnly từ Backend)
+      Cookies.set('token', token, {
+        expires: 7,
+        secure: true, 
+        sameSite: 'strict'
+      });
 
-      const user = await authService.getMe();
-
-      localStorage.setItem('user', JSON.stringify(user));
-      setUser(user);
-
-      // CODE GIẢ LẬP (MOCK)
-      // const mockUser: User = {
-      //   id: 1,
-      //   name: username,
-      //   role,
-      // };
-
-      // localStorage.setItem('user', JSON.stringify(mockUser));
-      // setUser(mockUser);
+      // Lấy thông tin User sau khi có token
+      const userData = await authService.getMe();
+      setUser(userData);
 
       return true;
     } catch (error) {
-      console.error('Login failed', error);
+      console.error('Login failed:', error);
       return false;
     }
   };
 
+  // 3. Hàm Logout
   const logout = () => {
-    localStorage.removeItem('token');
-    localStorage.removeItem('user');
+    Cookies.remove('token'); 
     setUser(null);
   };
 
@@ -108,9 +100,8 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
 };
 
 /* =======================
-   Hook
+    Hook
 ======================= */
-
 export const useAuth = () => {
   const context = useContext(AuthContext);
   if (!context) {

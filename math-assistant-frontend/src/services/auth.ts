@@ -33,14 +33,7 @@ export const authService = {
   },
 
   getMe: async () => {
-    const token = localStorage.getItem("token");
-
-    const res = await api.get("auth/me", {
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    });
-
+    const res = await api.get("auth/me");
     return res.data;
   },
 };

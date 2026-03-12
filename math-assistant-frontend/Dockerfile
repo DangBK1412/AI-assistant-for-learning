@@ -15,6 +15,8 @@ COPY . .
 # Build ra thư mục dist
 RUN npm run build
 
-# Giữ container chạy một lệnh giả để Docker không báo lỗi exit ngay lập tức 
-# hoặc đơn giản là để volume được mount xong.
-CMD ["sh", "-c", "cp -rp dist/* /app/dist_shared/"]
+# SỬA LẠI LỆNH CMD:
+# 1. rm -rf: Xóa sạch file cũ trong volume chung
+# 2. cp: Copy file mới vừa build vào
+# 3. tail -f: Giữ container luôn sống để Docker không báo "Exited"
+CMD ["sh", "-c", "rm -rf /app/dist_shared/* && cp -rp dist/* /app/dist_shared/ && echo 'Update complete' && tail -f /dev/null"]
