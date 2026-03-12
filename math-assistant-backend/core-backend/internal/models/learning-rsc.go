@@ -8,12 +8,12 @@ import (
 
 type KnowledgeBase struct {
 	ID              uint     `gorm:"primaryKey"`
-	Title           string   `gorm:"size:255;not null"` // Tên bài học
+	Title           string   `gorm:"size:255;not null"` // Subject Name
 	ContentText     string   `gorm:"type:text"`
-	GradeLevel      int      `gorm:"column:grade_level"`      // Lọc lớp: 6, 7, 8, 9
-	SubjectCategory string   `gorm:"column:subject_category"` // Môn học
+	GradeLevel      int      `gorm:"column:grade_level"`      // grade 6, 7, 8, 9
+	SubjectCategory string   `gorm:"column:subject_category"`
 	DocumentID      uint     `gorm:"column:document_id"`
-	Document        Document `gorm:"foreignKey:DocumentID"` // Link sang bảng file
+	Document        Document `gorm:"foreignKey:DocumentID"` // Link to Document table
 	AdminID         uint     `gorm:"column:admin_id"`
 	CreatedAt       time.Time
 	UpdatedAt       time.Time

@@ -7,6 +7,11 @@ services:
       POSTGRES_USER: ${DB_USER}
       POSTGRES_PASSWORD: ${DB_PASSWORD}
       POSTGRES_DB: ${DB_NAME}
+    healthcheck: # import tant for test not broken
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
+      interval: 3s
+      timeout: 3s
+      retries: 5
     ports:
       - "5433:5432" # left side is host port, right side is container port
     volumes: # todo: may put the migration into go code instead of here
@@ -14,10 +19,30 @@ services:
       - ./math-assistant-database/sql/postgres/migrations:/docker-entrypoint-initdb.d # run migration scripts
     networks:
       - math-network
+    profiles: ["services", "integration"]
+
+  # service for testing only (Unit and Integration)
+  tester:
+    build:
+      context: ./math-assistant-backend/core-backend
+      target: tester # Trỏ tới stage tester trong Dockerfile
+    profiles: ["test"] # Chỉ chạy khi ta gọi đích danh
+    environment:
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_USER=${DB_USER}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - DB_NAME=${DB_NAME}
+    depends_on:
+      postgres:
+        condition: service_healthy # Đợi DB sẵn sàng mới chạy test
+    networks:
+      - math-network
 
   core-backend:
     build: ./math-assistant-backend/core-backend
     container_name: go_core
+    profiles: ["services"]
     restart: unless-stopped
     volumes:
       - uploads_data:/app/uploads
@@ -31,7 +56,8 @@ services:
       - AI_SERVICE_URL=http://ai-service:8000
       - AI_INTERNAL_SERVICE_KEY=${AI_INTERNAL_SERVICE_KEY}
     depends_on:
-      - postgres
+      postgres:
+        condition: service_healthy
     ports:
       - "8080:8080"
     networks:
@@ -45,6 +71,7 @@ services:
     #   - "8000:8000"
     networks:
         - math-network
+    profiles: ["services", "integration"]
   
   frontend:
       build:
@@ -53,6 +80,7 @@ services:
         args:
           - VITE_BACKEND_API_URL=${VITE_BACKEND_API_URL}
       container_name: react_frontend
+      profiles: ["services"]
       restart: unless-stopped
       ports:
         - "80:80"

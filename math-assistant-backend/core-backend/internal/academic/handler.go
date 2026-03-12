@@ -8,10 +8,10 @@ import (
 )
 
 type Handler struct {
-	svc *Service
+	svc AcademicService
 }
 
-func NewHandler(svc *Service) *Handler {
+func NewHandler(svc AcademicService) *Handler {
 	return &Handler{svc: svc}
 }
 

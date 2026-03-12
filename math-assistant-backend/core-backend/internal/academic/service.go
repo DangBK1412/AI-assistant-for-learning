@@ -7,16 +7,23 @@ import (
 	"github.com/DangBK1412/math-assistant-backend/core-backend/internal/models"
 )
 
+type AcademicService interface {
+	GetClassroomByID(classroomID uint) (*models.Classes, error)
+	CreateClassroom(classroom *models.Classes) error
+	CreateSemester(semester *models.Semester) error
+	AssignStudentToClass(studentID uint, classID uint) error
+}
+
 type Service struct {
-	repo *Repository
+	repo AcademicRepository
+}
+
+func NewService(repo AcademicRepository) *Service {
+	return &Service{repo: repo}
 }
 
 func (s *Service) GetClassroomByID(classroomID uint) (*models.Classes, error) {
 	return s.repo.GetClassroomByID(classroomID)
-}
-
-func NewService(repo *Repository) *Service {
-	return &Service{repo: repo}
 }
 
 func (s *Service) CreateClassroom(classroom *models.Classes) error {

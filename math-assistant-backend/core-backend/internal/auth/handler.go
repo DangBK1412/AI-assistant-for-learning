@@ -9,10 +9,10 @@ import (
 )
 
 type Handler struct {
-	svc *Service
+	svc AuthService
 }
 
-func NewHandler(svc *Service) *Handler {
+func NewHandler(svc AuthService) *Handler {
 	return &Handler{svc: svc}
 }
 
@@ -21,12 +21,6 @@ func (h *Handler) BulkRegister(c *gin.Context) {
 	var req BulkRegisterRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(400, gin.H{"error": "Invalid request: " + err.Error()})
-		return
-	}
-
-	_, err := h.svc.academicService.GetClassroomByID(req.ClassID)
-	if err != nil {
-		c.JSON(400, gin.H{"error": "Classroom not found"})
 		return
 	}
 
@@ -67,12 +61,6 @@ func (h *Handler) BulkRegisterCSV(c *gin.Context) {
 		return
 	}
 	defer file.Close()
-
-	_, err = h.svc.academicService.GetClassroomByID(uint(classID))
-	if err != nil {
-		c.JSON(400, gin.H{"error": "Classroom not found"})
-		return
-	}
 
 	// Only admin and teacher can create student accounts
 	role, exists := c.Get("role") // Get role from context (set by AuthMiddleware)
@@ -174,7 +162,7 @@ func (h *Handler) Login(c *gin.Context) {
 func (h *Handler) Me(c *gin.Context) {
 	userID := c.GetUint("userID")
 
-	user, err := getUserByID(h.svc, userID)
+	user, err := h.svc.getUserByID(userID)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
 		return

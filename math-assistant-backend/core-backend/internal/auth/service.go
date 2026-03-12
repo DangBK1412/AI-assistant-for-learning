@@ -15,16 +15,28 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-type Service struct {
-	repo            *Repository
-	academicService *academic.Service
+// for unit test
+type AuthService interface {
+	getUserByID(userID uint) (*models.User, error)
+	CreateAccount(creatorRole string, input RegisterRequest) (*models.User, error)
+	BulkCreateStudents(creatorRole string, req BulkRegisterRequest) error
+	Login(username, password string) (string, error)
+	ResetPassword(userID uint, newPassword string) error
+	UpdatePassword(userID uint, oldPassword, newPassword string) error
+	ProcessBulkToCSV(file io.Reader, classID uint, creatorRole string) (*bytes.Buffer, error)
+	ProcessBulkToExcel(file io.Reader, classID uint, creatorRole string) (*bytes.Buffer, error)
 }
 
-func NewService(repo *Repository, academicService *academic.Service) *Service {
+type Service struct {
+	repo            AuthRepository
+	academicService academic.AcademicService
+}
+
+func NewService(repo AuthRepository, academicService academic.AcademicService) *Service {
 	return &Service{repo: repo, academicService: academicService}
 }
 
-func getUserByID(s *Service, userID uint) (*models.User, error) {
+func (s *Service) getUserByID(userID uint) (*models.User, error) {
 	return s.repo.GetUserByID(userID)
 }
 
@@ -66,9 +78,13 @@ func (s *Service) CreateAccount(creatorRole string, input RegisterRequest) (*mod
 }
 
 func (s *Service) BulkCreateStudents(creatorRole string, req BulkRegisterRequest) error {
-
 	if creatorRole == "student" {
 		return errors.New("permission denied")
+	}
+
+	_, err := s.academicService.GetClassroomByID(req.ClassID)
+	if err != nil {
+		return fmt.Errorf("classroom validation failed: %v", err)
 	}
 
 	var users []models.User
@@ -153,6 +169,12 @@ func (s *Service) UpdatePassword(userID uint, oldPassword, newPassword string) e
 // ProcessBulkToCSV takes the original CSV records and
 // appends a new column with the registration result for each row
 func (s *Service) ProcessBulkToCSV(file io.Reader, classID uint, creatorRole string) (*bytes.Buffer, error) {
+
+	_, err := s.academicService.GetClassroomByID(uint(classID))
+	if err != nil {
+		return nil, fmt.Errorf("classroom validation failed: %v", err)
+	}
+
 	buf := new(bytes.Buffer)
 	writer := csv.NewWriter(buf)
 
@@ -190,13 +212,13 @@ func (s *Service) ProcessBulkToCSV(file io.Reader, classID uint, creatorRole str
 		resultStatus := "Success"
 		if err != nil {
 			resultStatus = "Error: " + err.Error()
+		} else {
+			// Assign if student != nil
+			s.academicService.AssignStudentToClass(student.ID, classID)
 		}
 
 		newRow := append(row, resultStatus)
 		writer.Write(newRow)
-
-		// assign student to classID using academic service
-		s.academicService.AssignStudentToClass(student.ID, classID)
 	}
 
 	writer.Flush()
@@ -204,6 +226,11 @@ func (s *Service) ProcessBulkToCSV(file io.Reader, classID uint, creatorRole str
 }
 
 func (s *Service) ProcessBulkToExcel(file io.Reader, classID uint, creatorRole string) (*bytes.Buffer, error) {
+	_, err := s.academicService.GetClassroomByID(uint(classID))
+	if err != nil {
+		return nil, fmt.Errorf("classroom validation failed: %v", err)
+	}
+
 	f, err := excelize.OpenReader(file)
 	if err != nil {
 		return nil, err
@@ -248,12 +275,11 @@ func (s *Service) ProcessBulkToExcel(file io.Reader, classID uint, creatorRole s
 		resultStatus := "Success"
 		if err != nil {
 			resultStatus = "Error: " + err.Error()
+		} else {
+			s.academicService.AssignStudentToClass(student.ID, classID)
 		}
 
 		outF.SetCellValue(outSheet, resCell, resultStatus)
-
-		// assign student to classID using academic service
-		s.academicService.AssignStudentToClass(student.ID, classID)
 	}
 
 	// Export to buffer

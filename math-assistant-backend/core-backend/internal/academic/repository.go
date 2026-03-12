@@ -4,64 +4,75 @@ import (
 	"fmt"
 
 	"github.com/DangBK1412/math-assistant-backend/core-backend/internal/models"
+	"github.com/DangBK1412/math-assistant-backend/core-backend/internal/shared/repository"
+
 	"gorm.io/gorm"
 )
 
+type AcademicRepository interface {
+	CreateClassroom(classroom *models.Classes) error
+	GetClassroomByID(classroomID uint) (*models.Classes, error)
+	CreateSemester(semester *models.Semester) error
+	AssignStudentToClass(studentID uint, classID uint) error
+}
+
 type Repository struct {
-	db *gorm.DB
+	db         *gorm.DB
+	Classes    *repository.BaseRepository[models.Classes]
+	Enrollment *repository.BaseRepository[models.ClassEnrollment]
+	Semesters  *repository.BaseRepository[models.Semester]
 }
 
 func NewRepository(db *gorm.DB) *Repository {
-	return &Repository{db: db}
+	return &Repository{
+		db:         db,
+		Classes:    repository.NewBaseRepository[models.Classes](db),
+		Enrollment: repository.NewBaseRepository[models.ClassEnrollment](db),
+		Semesters:  repository.NewBaseRepository[models.Semester](db),
+	}
 }
 
 func (r *Repository) CreateClassroom(classroom *models.Classes) error {
-	return r.db.Create(classroom).Error
+	return r.Classes.Create(classroom)
 }
 
 func (r *Repository) GetClassroomByID(classroomID uint) (*models.Classes, error) {
-	var classroom models.Classes
-	err := r.db.First(&classroom, classroomID).Error
-	return &classroom, err
+	return r.Classes.GetByID(classroomID)
 }
 
 func (r *Repository) CreateSemester(semester *models.Semester) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
 		if semester.IsActive {
-			// deactivate current active semester
+			// Deactivate các semester khác
 			if err := tx.Model(&models.Semester{}).
 				Where("is_active = ?", true).
 				Update("is_active", false).Error; err != nil {
-				return err // roll back
+				return err
 			}
 		}
-
-		// create new semester
-		if err := tx.Create(semester).Error; err != nil {
-			return err
-		}
-
-		// commit transaction
-		return nil
+		return tx.Create(semester).Error
 	})
 }
 
 func (r *Repository) AssignStudentToClass(studentID uint, classID uint) error {
-	// check if student already assigned to class
-	var count int64
-	err := r.db.Model(&models.ClassEnrollment{}).
-		Where("student_id = ? AND class_id = ?", studentID, classID).
-		Count(&count).Error
-	if err != nil {
-		return err
-	}
-	if count > 0 {
-		return fmt.Errorf("student is already assigned to this class")
-	}
-	// assign student to class
-	studentClass := &models.ClassEnrollment{
-		StudentID: studentID,
-		ClassID:   classID,
-	}
-	return r.db.Create(studentClass).Error
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		var count int64
+		// Kiểm tra tồn tại sử dụng tx của transaction
+		err := tx.Model(&models.ClassEnrollment{}).
+			Where("student_id = ? AND class_id = ?", studentID, classID).
+			Count(&count).Error
+
+		if err != nil {
+			return err
+		}
+		if count > 0 {
+			return fmt.Errorf("student is already assigned to this class")
+		}
+
+		studentClass := &models.ClassEnrollment{
+			StudentID: studentID,
+			ClassID:   classID,
+		}
+		return tx.Create(studentClass).Error
+	})
 }
