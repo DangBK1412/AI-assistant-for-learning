@@ -1,0 +1,43 @@
+1. LỆNH KHỞI CHẠY (RUN)
+# Khởi chạy toàn bộ hệ thống (chạy ngầm)
+docker compose up -d
+
+# Khởi chạy và ép buộc build lại image (khi sửa code Backend/AI/Frontend)
+docker compose up -d --build
+
+# Chỉ chạy Database (phục vụ code local kết nối tới port 5433)
+docker compose up -d postgres
+
+2. LỆNH KIỂM TRA & DEBUG (DEBUGGING)
+# Xem trạng thái các container (Kiểm tra DB đã "healthy" chưa)
+docker compose ps
+
+# Xem log thời gian thực của Backend (go_core)
+docker compose logs -f core-backend
+
+# Xem log thời gian thực của AI Service (python_ai)
+docker compose logs -f ai-service
+
+# Xem log của Frontend (react_frontend)
+docker compose logs -f frontend
+
+3. LỆNH CHẠY TEST (TESTING)
+# Chạy toàn bộ Unit & Integration Test bên trong Docker
+docker compose --profile test up tester
+
+# Build lại bộ tester (khi sửa logic test hoặc file .go)
+docker compose --profile test build tester
+
+4. LỆNH TƯƠNG TÁC TRỰC TIẾP (EXEC)
+# Truy cập vào terminal của Postgres (sử dụng psql)
+docker exec -it math_db psql -U ${DB_USER} -d ${DB_NAME}
+
+# Kiểm tra danh sách file trong thư mục uploads của Backend
+docker exec -it go_core ls -la /app/uploads
+
+5. LỆNH DỌN DẸP (CLEANUP)
+# Dừng và xóa các container đang chạy (giữ lại dữ liệu database)
+docker compose down
+
+# Dừng tất cả (bao gồm cả bộ test) và XÓA SẠCH dữ liệu database (Reset hoàn toàn)
+docker compose --profile test down -v
