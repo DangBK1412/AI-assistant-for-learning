@@ -2,33 +2,34 @@
 .git
 .gitignore
 
-# Local build
+# Docker
+Dockerfile
+docker-compose*
+.dockerignore
+
+# Binaries
 bin/
-dist/
-build/
+out/
+*.exe
+*.test
+*.out
 
-# Logs
-*.log
+# Dependencies
+vendor/
 
-# Env files
+# Mocks
+mocks/
+
 .env
 .env.*
+*.pem
+*.key
 
-# OS
-.DS_Store
-Thumbs.db
+# IDEs
+.idea/
+.vscode/
 
-# IDE
-.vscode
-.idea
-
-# Test
-coverage.out
-*.test
-
-# Docker
-Dockerfile*
-docker-compose*
-
-# Node nếu có
-node_modules
+# Documentation
+README.md
+LICENSE
+docs/

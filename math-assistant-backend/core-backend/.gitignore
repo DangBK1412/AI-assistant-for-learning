@@ -1,0 +1,31 @@
+# --- Binaries ---
+/bin/
+/out/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# --- Testing ---
+*.test
+*.out
+coverage.txt
+coverage.out
+
+# --- Dependency ---
+# vendor/ 
+
+# --- Secrets ---
+.env
+.env.local
+
+# --- IDEs & OS ---
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+
+# --- Docker ---
+.docker/

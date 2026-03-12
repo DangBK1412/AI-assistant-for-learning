@@ -2,36 +2,40 @@
 .git
 .gitignore
 
-# Python cache
+# Docker
+Dockerfile
+docker-compose*
+.dockerignore
+
+# Python bytecode & Cache
 __pycache__/
-*.pyc
-*.pyo
-*.pyd
-
-# Virtual env
-venv/
-.env/
-.venv/
-
-# Env files
-.env
-.env.*
-
-# Logs
-*.log
-
-# OS
-.DS_Store
-Thumbs.db
-
-# IDE
-.vscode
-.idea
-
-# Tests
+*.py[cod]
+*$py.class
 .pytest_cache/
 .coverage
 htmlcov/
 
-# Node nếu có
-node_modules
+# Virtual Environments - CỰC KỲ QUAN TRỌNG
+# Để Docker tự cài dependencies qua requirements.txt hoặc pyproject.toml
+venv/
+.venv/
+env/
+ENV/
+
+# Secrets & Config
+.env
+.env.*
+*.log
+
+# Databases (SQLite)
+*.db
+*.sqlite3
+
+# IDEs
+.idea/
+.vscode/
+*.swp
+
+# OS metadata
+.DS_Store
+Thumbs.db

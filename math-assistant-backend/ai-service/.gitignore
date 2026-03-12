@@ -1,0 +1,32 @@
+.env# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+
+# --- Secrets ---
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# --- Database & Logs ---
+*.db
+*.sqlite3
+*.log
+
+# --- IDEs ---
+.vscode/
+.idea/
+.project
+.pydevproject
+
+# --- Testing ---
+.pytest_cache/
+.coverage
+htmlcov/
+
+# --- OS ---
+.DS_Store
