@@ -16,13 +16,13 @@ services:
       - "5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
-      - ./math-assistant-database/sql/postgres/migrations:/docker-entrypoint-initdb.d
+      - ./database/sql/postgres/migrations:/docker-entrypoint-initdb.d
     networks:
       - math-network
     profiles: ["services", "integration"]
 
   core-backend:
-    build: ./math-assistant-backend/core-backend
+    build: ./backend/core-backend
     container_name: go_core
     profiles: ["services"]
     restart: unless-stopped
@@ -35,16 +35,18 @@ services:
       - DB_PASSWORD=${DB_PASSWORD}
       - DB_NAME=${DB_NAME}
       - DB_SSLMODE=${DB_SSLMODE}
-      - AI_SERVICE_URL=http://ai-service:8000
+      - AI_SERVICE_URL=${AI_SERVICE_URL}
       - AI_INTERNAL_SERVICE_KEY=${AI_INTERNAL_SERVICE_KEY}
     depends_on:
       postgres:
         condition: service_healthy
+    ports: 
+      - "8080:8080"
     networks:
       - math-network
 
   ai-service:
-    build: ./math-assistant-backend/ai-service
+    build: ./backend/ai-service
     container_name: python_ai
     restart: unless-stopped
     networks:
@@ -53,15 +55,14 @@ services:
   
   frontend:
     build:
-      context: ./math-assistant-frontend 
+      context: ./frontend
       dockerfile: Dockerfile
       args:
         - VITE_BACKEND_API_URL=${VITE_BACKEND_API_URL}
     container_name: react_frontend
     profiles: ["services"]
-    # Service này build xong rồi thoát (không restart)
     volumes:
-      - frontend_dist:/app/dist 
+      - frontend_dist:/app/dist_shared
     networks:
       - math-network
 
