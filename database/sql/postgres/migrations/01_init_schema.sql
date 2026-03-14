@@ -22,6 +22,20 @@ CREATE TABLE users (
 );
 
 -- =========================
+-- SEMESTERS
+-- =========================
+CREATE TABLE semesters (
+    id SERIAL PRIMARY KEY,
+    academic_year VARCHAR(20) NOT NULL, -- 2025-2026
+    term INTEGER NOT NULL,             -- 1, 2
+    is_active BOOLEAN DEFAULT FALSE,
+    start_date TIMESTAMP,
+    end_date TIMESTAMP,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- =========================
 -- CLASSES
 -- =========================
 CREATE TABLE classes (
@@ -29,7 +43,7 @@ CREATE TABLE classes (
     class_name VARCHAR(50) NOT NULL,
     grade_level INTEGER CHECK (grade_level BETWEEN 6 AND 9),
     teacher_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
-    academic_year VARCHAR(20),
+    semester_id INTEGER NOT NULL REFERENCES semesters(id) ON DELETE CASCADE, 
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
@@ -171,6 +185,7 @@ CREATE INDEX idx_sessions_user_id ON user_sessions(user_id);
 CREATE INDEX idx_messages_session_id ON messages(session_id);
 CREATE INDEX idx_chat_sessions_student_id ON chat_sessions(student_id);
 CREATE INDEX idx_classes_teacher_id ON classes(teacher_id);
+CREATE INDEX idx_classes_semester_id ON classes(semester_id);
 CREATE INDEX idx_enrollments_student ON class_enrollments(student_id);
 CREATE INDEX idx_enrollments_class ON class_enrollments(class_id);
 CREATE INDEX idx_teacher_resources_class ON teacher_resources(class_id);
@@ -179,6 +194,7 @@ CREATE INDEX idx_teacher_resources_class ON teacher_resources(class_id);
 -- TRIGGERS
 -- =========================
 CREATE TRIGGER update_users_modtime BEFORE UPDATE ON users FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
+CREATE TRIGGER update_semesters_modtime BEFORE UPDATE ON semesters FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
 CREATE TRIGGER update_classes_modtime BEFORE UPDATE ON classes FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
 CREATE TRIGGER update_user_sessions_modtime BEFORE UPDATE ON user_sessions FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
 CREATE TRIGGER update_enrollments_modtime BEFORE UPDATE ON class_enrollments FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
@@ -196,10 +212,24 @@ CREATE TRIGGER update_mistakes_modtime BEFORE UPDATE ON mistake_logs FOR EACH RO
 INSERT INTO users (username, password_hash, full_name, role, email)
 SELECT
     'admin',
-    '$2a$10$inbxpCEiiHEi.JNiH.REhOSqfZE7PdO3qq7VJ5Du0QGV8uX2d9JXW',
+    '$2a$10$inbxpCEiiHEi.JNiH.REhOSqfZE7PdO3qq7VJ5Du0QGV8uX2d9JXW', --- password: admin123
     'System Administrator',
     'admin',
     'admin@example.com'
 WHERE NOT EXISTS (
     SELECT 1 FROM users WHERE username = 'admin'
+);
+
+-- =========================
+-- DEFAULT TEACHER
+-- =========================
+INSERT INTO users (username, password_hash, full_name, role, email)
+SELECT
+    'john_doe', 
+    '$2a$10$inbxpCEiiHEi.JNiH.REhOSqfZE7PdO3qq7VJ5Du0QGV8uX2d9JXW', --- password mặc định: admin123
+    'John Doe',
+    'teacher',
+    'teacher01@example.com'
+WHERE NOT EXISTS (
+    SELECT 1 FROM users WHERE username = 'teacher'
 );

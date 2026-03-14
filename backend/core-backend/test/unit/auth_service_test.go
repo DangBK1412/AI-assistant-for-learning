@@ -120,7 +120,7 @@ func TestProcessBulkToCSV(t *testing.T) {
 
 		// 1. Mock kiểm tra lớp học
 		mockAcademic.On("GetClassroomByID", classID).
-			Return(&models.Classes{ID: classID}, nil).Once()
+			Return(&models.Class{ID: classID}, nil).Once()
 
 		// 2. Mock tạo tài khoản (Hàm CreateAccount sẽ gọi Repo.CreateUser)
 		// Username lấy từ email -> student01
@@ -152,7 +152,7 @@ func TestProcessBulkToCSV(t *testing.T) {
 		classID := uint(10)
 
 		mockAcademic.On("GetClassroomByID", classID).
-			Return(&models.Classes{ID: classID}, nil).Once()
+			Return(&models.Class{ID: classID}, nil).Once()
 
 		// Dòng 1: Thành công
 		mockRepo.On("CreateUser", mock.MatchedBy(func(u *models.User) bool {
@@ -185,7 +185,7 @@ func TestProcessBulkToExcel(t *testing.T) {
 		sheet := "Sheet1"
 		f.SetCellValue(sheet, "A1", "email")
 		f.SetCellValue(sheet, "A2", "excel_student@tdtu.edu.vn")
-		
+
 		var buf bytes.Buffer
 		err := f.Write(&buf)
 		assert.NoError(t, err)
@@ -196,7 +196,7 @@ func TestProcessBulkToExcel(t *testing.T) {
 		// --- Bước 2: Thiết lập Mock ---
 		// Mock check lớp
 		mockAcademic.On("GetClassroomByID", classID).
-			Return(&models.Classes{ID: classID}, nil).Once()
+			Return(&models.Class{ID: classID}, nil).Once()
 
 		// Mock tạo user (username: excel_student)
 		mockRepo.On("CreateUser", mock.MatchedBy(func(u *models.User) bool {
@@ -217,7 +217,7 @@ func TestProcessBulkToExcel(t *testing.T) {
 		// Đọc lại file kết quả để verify nội dung
 		resFile, err := excelize.OpenReader(resBuf)
 		assert.NoError(t, err)
-		
+
 		// Kiểm tra giá trị tại ô B2 (Cột Result của dòng 2)
 		val, _ := resFile.GetCellValue("Results", "B2")
 		assert.Equal(t, "Success", val)

@@ -7,16 +7,16 @@ import (
 )
 
 type KnowledgeBase struct {
-	ID              uint     `gorm:"primaryKey"`
-	Title           string   `gorm:"size:255;not null"` // Subject Name
-	ContentText     string   `gorm:"type:text"`
-	GradeLevel      int      `gorm:"column:grade_level"`      // grade 6, 7, 8, 9
-	SubjectCategory string   `gorm:"column:subject_category"`
-	DocumentID      uint     `gorm:"column:document_id"`
-	Document        Document `gorm:"foreignKey:DocumentID"` // Link to Document table
-	AdminID         uint     `gorm:"column:admin_id"`
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
+    ID              uint      `gorm:"primaryKey" json:"id"`
+    Title           string    `gorm:"size:255;not null" json:"title"`
+    ContentText     string    `gorm:"type:text" json:"content_text"`
+    GradeLevel      int       `gorm:"column:grade_level" json:"grade_level"`
+    SubjectCategory string    `gorm:"column:subject_category" json:"subject_category"`
+    DocumentID      uint      `gorm:"column:document_id" json:"document_id"`
+    Document        Document  `gorm:"foreignKey:DocumentID" json:"document"`
+    AdminID         uint      `gorm:"column:admin_id" json:"admin_id"`
+    CreatedAt       time.Time `json:"created_at"`
+    UpdatedAt       time.Time `json:"updated_at"`
 }
 
 // teacher create resource for class, might link to knowledge base or be custom content
@@ -34,12 +34,12 @@ type TeacherResource struct {
 }
 
 type Document struct {
-	ID         uint   `gorm:"primaryKey"`
-	FileName   string `gorm:"size:255;not null"`
-	FilePath   string `gorm:"type:text;not null"`
-	FileSize   int64
-	MimeType   string `gorm:"size:100"`
-	UploadedBy uint   `gorm:"column:uploaded_by"`
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+    ID         uint      `gorm:"primaryKey" json:"id"`
+    FileName   string    `gorm:"size:255;not null" json:"file_name"`
+    FilePath   string    `gorm:"type:text;not null" json:"file_path"`
+    FileSize   int64     `json:"file_size"`
+    MimeType   string    `gorm:"size:100" json:"mime_type"`
+    UploadedBy uint      `gorm:"column:uploaded_by" json:"uploaded_by"`
+    CreatedAt  time.Time `json:"created_at"`
+    UpdatedAt  time.Time `json:"updated_at"`
 }

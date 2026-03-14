@@ -22,7 +22,10 @@ func NewService(storage storage.Storage, repository *Repository) *Service {
 	return &Service{storage: storage, repo: repository}
 }
 
-func (s *Service) Upload(dto UploadDocument) error {
+func (s *Service) Upload(dto UploadDocument, creatorRole string) error {
+	if creatorRole != "admin" && creatorRole != "teacher" {
+		return errors.New("permission denied")
+	}
 	if dto.FileHeader.Size > 10<<20 {
 		return errors.New("file too large (max 10MB)")
 	}
@@ -43,8 +46,10 @@ func (s *Service) Upload(dto UploadDocument) error {
 	// check Whitelist: pdf, doc, docx
 	allowedMime := map[string]bool{
 		"application/pdf":    true,
-		"application/msword": true,
+		"application/msword": true, // .doc
 		"application/vnd.openxmlformats-officedocument.wordprocessingml.document": true,
+		"application/zip":          true,
+		"application/octet-stream": true,
 	}
 	if !allowedMime[mimeType] {
 		return errors.New("Accept only PDF, DOC, DOCX")

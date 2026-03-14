@@ -30,8 +30,26 @@ func (_m *AcademicService) AssignStudentToClass(studentID uint, classID uint) er
 	return r0
 }
 
+// AssignStudentsToClassBulk provides a mock function with given fields: enrollments
+func (_m *AcademicService) AssignStudentsToClassBulk(enrollments []models.ClassEnrollment) error {
+	ret := _m.Called(enrollments)
+
+	if len(ret) == 0 {
+		panic("no return value specified for AssignStudentsToClassBulk")
+	}
+
+	var r0 error
+	if rf, ok := ret.Get(0).(func([]models.ClassEnrollment) error); ok {
+		r0 = rf(enrollments)
+	} else {
+		r0 = ret.Error(0)
+	}
+
+	return r0
+}
+
 // CreateClassroom provides a mock function with given fields: classroom
-func (_m *AcademicService) CreateClassroom(classroom *models.Classes) error {
+func (_m *AcademicService) CreateClassroom(classroom *models.Class) error {
 	ret := _m.Called(classroom)
 
 	if len(ret) == 0 {
@@ -39,7 +57,7 @@ func (_m *AcademicService) CreateClassroom(classroom *models.Classes) error {
 	}
 
 	var r0 error
-	if rf, ok := ret.Get(0).(func(*models.Classes) error); ok {
+	if rf, ok := ret.Get(0).(func(*models.Class) error); ok {
 		r0 = rf(classroom)
 	} else {
 		r0 = ret.Error(0)
@@ -67,23 +85,23 @@ func (_m *AcademicService) CreateSemester(semester *models.Semester) error {
 }
 
 // GetClassroomByID provides a mock function with given fields: classroomID
-func (_m *AcademicService) GetClassroomByID(classroomID uint) (*models.Classes, error) {
+func (_m *AcademicService) GetClassroomByID(classroomID uint) (*models.Class, error) {
 	ret := _m.Called(classroomID)
 
 	if len(ret) == 0 {
 		panic("no return value specified for GetClassroomByID")
 	}
 
-	var r0 *models.Classes
+	var r0 *models.Class
 	var r1 error
-	if rf, ok := ret.Get(0).(func(uint) (*models.Classes, error)); ok {
+	if rf, ok := ret.Get(0).(func(uint) (*models.Class, error)); ok {
 		return rf(classroomID)
 	}
-	if rf, ok := ret.Get(0).(func(uint) *models.Classes); ok {
+	if rf, ok := ret.Get(0).(func(uint) *models.Class); ok {
 		r0 = rf(classroomID)
 	} else {
 		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*models.Classes)
+			r0 = ret.Get(0).(*models.Class)
 		}
 	}
 

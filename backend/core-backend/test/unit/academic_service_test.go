@@ -15,14 +15,12 @@ func TestCreateSemester_Logic(t *testing.T) {
 	mockRepo := new(mocks.AcademicRepository)
 	svc := academic.NewService(mockRepo)
 
-	t.Run("Thành công - Tự động điền ngày mặc định 5 tháng", func(t *testing.T) {
-		// Input chỉ có thông tin cơ bản
+	t.Run("Success - Default fill 5 month", func(t *testing.T) {
 		input := &models.Semester{
 			Year: "2025-2026",
 			Term: 1,
 		}
 
-		// Mock mong đợi nhận được object đã được điền ngày
 		mockRepo.On("CreateSemester", mock.MatchedBy(func(s *models.Semester) bool {
 			return !s.StartDate.IsZero() && !s.EndDate.IsZero() && s.Term == 1
 		})).Return(nil).Once()
@@ -30,16 +28,16 @@ func TestCreateSemester_Logic(t *testing.T) {
 		err := svc.CreateSemester(input)
 
 		assert.NoError(t, err)
-		// Kiểm tra logic cộng 5 tháng
+		// verify logic add 5 month
 		expectedEnd := input.StartDate.AddDate(0, 5, 0)
 		assert.Equal(t, expectedEnd, input.EndDate)
 	})
 
-	t.Run("Thất bại - Ngày kết thúc trước ngày bắt đầu", func(t *testing.T) {
+	t.Run("Failed - End date before start date", func(t *testing.T) {
 		now := time.Now()
 		input := &models.Semester{
 			StartDate: now,
-			EndDate:   now.AddDate(0, 0, -1), // Hôm qua
+			EndDate:   now.AddDate(0, 0, -1), // yesterday
 		}
 
 		err := svc.CreateSemester(input)
@@ -54,7 +52,7 @@ func TestGetClassroomByID(t *testing.T) {
 	svc := academic.NewService(mockRepo)
 
 	t.Run("Tìm thấy lớp học với ClassName", func(t *testing.T) {
-		expectedClass := &models.Classes{
+		expectedClass := &models.Class{
 			ID:         1,
 			ClassName:  "10A1",
 			GradeLevel: 10,
@@ -77,7 +75,7 @@ func TestAssignStudentToClass(t *testing.T) {
 		studentID := uint(100)
 		classID := uint(1)
 
-		// Mock gọi xuống Repo
+		// Mock call to repo
 		mockRepo.On("AssignStudentToClass", studentID, classID).Return(nil).Once()
 
 		err := svc.AssignStudentToClass(studentID, classID)

@@ -10,6 +10,7 @@ import (
 	"github.com/DangBK1412/backend/core-backend/internal/auth"
 	"github.com/DangBK1412/backend/core-backend/internal/chat"
 	learningresource "github.com/DangBK1412/backend/core-backend/internal/learning-resource"
+	"github.com/DangBK1412/backend/core-backend/internal/models"
 	"github.com/DangBK1412/backend/core-backend/internal/routes"
 	"github.com/DangBK1412/backend/core-backend/internal/shared/database" // posgres database
 	"github.com/DangBK1412/backend/core-backend/internal/storage"
@@ -20,6 +21,8 @@ import (
 func main() {
 	db := database.PostgresConnectDB()
 	cfg := config.Load()
+
+	// runMigration(db)
 
 	localStorage := storage.NewLocalStorage("./uploads")
 
@@ -47,7 +50,7 @@ func main() {
 		// os.Exit(1) // crash container for restart
 	}
 
-	startCron(db)
+	// startCron(db)
 
 	r := routes.SetupRouter(app)
 
@@ -59,7 +62,7 @@ func startCron(db *gorm.DB) {
 
 	_, err := c.AddFunc("@daily", func() {
 		log.Println("Running daily cleanup job...")
-		// database.CleanOldLogs(db, 7)
+		database.CleanOldLogs(db, 7)
 	})
 
 	if err != nil {
@@ -67,4 +70,26 @@ func startCron(db *gorm.DB) {
 	}
 
 	c.Start()
+}
+
+func runMigration(db *gorm.DB) {
+	log.Println("Running database migrations...")
+	err := db.AutoMigrate(
+		&models.User{},
+		&models.Semester{},
+		&models.Class{},
+		&models.ClassEnrollment{},
+		// &models.UserSession{},
+		&models.Document{},
+		&models.KnowledgeBase{},
+		&models.TeacherResource{},
+		// &models.ChatSession{},
+		// &models.Message{},
+		// &models.StudentProgress{},
+		// &models.MistakeLog{},
+	)
+	if err != nil {
+		log.Fatalf("Failed to migrate database: %v", err)
+	}
+	log.Println("Database migration completed successfully!")
 }

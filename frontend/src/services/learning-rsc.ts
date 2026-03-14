@@ -1,3 +1,4 @@
+import type { Lesson } from "../pages/Lessons";
 import api from "./api"
 
 export interface UploadDocumentRequest {
@@ -50,10 +51,20 @@ export const learningResourceService = {
         return response.data;
     },
 
-    getFiles: async (filter: ResourceFilter) => {
-        const response = await api.get<PagingResponse<any>>("/learning-resources/files", {
-            params: filter // Axios sẽ tự chuyển thành ?page=1&grade_level=6...
+    viewFileList: async (filter: ResourceFilter): Promise<PagingResponse<Lesson>> => {
+        const response = await api.get<PagingResponse<Lesson>>("/learning-resources/files", {
+            params: filter 
         });
         return response.data;
+    },
+
+    viewFile: async (fileId: number): Promise<string> => {
+        const response = await api.get(`/learning-resources/files/${fileId}/views`, {
+            responseType: 'blob', // Accept binary data
+        });
+
+        // Tạo một URL tạm thời trỏ đến vùng nhớ chứa file này
+        const blobUrl = URL.createObjectURL(response.data);
+        return blobUrl;
     }
 }

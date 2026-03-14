@@ -30,17 +30,16 @@ RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o main ./cmd/api/main.go
 FROM alpine:3.19 AS production
 WORKDIR /app
 
-# Tạo user và group
+# Create user và group
 RUN addgroup -S appgroup && adduser -S appuser -G appgroup
 
-# Tạo thư mục uploads và gán quyền sở hữu cho appuser ngay từ đầu
+# Create uploads and change permissions
 RUN mkdir -p /app/uploads && chown -R appuser:appgroup /app
 
-# COPY file và gán quyền sở hữu trực tiếp trong lệnh copy
 COPY --from=builder --chown=appuser:appgroup /app/main .
 COPY --from=builder --chown=appuser:appgroup /app/config ./config
 
-# Chuyển sang user appuser
+# change to user appuser
 USER appuser
 
 EXPOSE 8080

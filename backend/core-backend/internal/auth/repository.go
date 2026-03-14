@@ -8,11 +8,14 @@ import (
 
 // use for unit test
 type AuthRepository interface {
-    CreateUser(user *models.User) (*models.User, error)
-    CreateUsers(users []models.User) error
-    GetUserByUsername(username string) (*models.User, error)
     GetUserByID(userID uint) (*models.User, error)
+    GetUserByUsername(username string) (*models.User, error)
+    CreateUser(user *models.User) (*models.User, error)
+    CreateUsers(users []*models.User) error
     UpdateUser(user *models.User) error
+    
+    WithTransaction(fn func(tx *gorm.DB) error) error
+    NewWithDB(tx *gorm.DB) *Repository 
 }
 
 type Repository struct {
@@ -27,14 +30,21 @@ func NewRepository(db *gorm.DB) *Repository {
 	}
 }
 
+// delegation
+func (r *Repository) NewWithDB(tx *gorm.DB) *Repository {
+    return &Repository{
+        Users: r.Users.NewWithDB(tx),
+        db:             tx,
+    }
+}
+
 func (r *Repository) CreateUser(user *models.User) (*models.User, error) {
 	err := r.Users.Create(user)
 	return user, err
 }
 
-func (r *Repository) CreateUsers(users []models.User) error {
-	// gorm auto detect bulk insert if using slice
-	return r.db.Create(&users).Error
+func (r *Repository) CreateUsers(users []*models.User) error {
+    return r.db.CreateInBatches(users, 100).Error
 }
 
 func (r *Repository) GetUserByUsername(username string) (*models.User, error) {
@@ -56,10 +66,6 @@ func (r *Repository) UpdateUser(user *models.User) error {
 	return r.Users.Update(user)
 }
 
-// func (r *Repository) WithTransaction(fn func(txRepo *Repository) error) error {
-// 	return r.db.Transaction(func(tx *gorm.DB) error {
-// 		// create new repository with transaction
-// 		txRepo := &Repository{db: tx}
-// 		return fn(txRepo)
-// 	})
-// }
+func (r *Repository) WithTransaction(fn func(tx *gorm.DB) error) error {
+    return r.Users.WithTransaction(fn)
+}

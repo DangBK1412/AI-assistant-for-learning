@@ -1,6 +1,7 @@
 package learningresource
 
 import (
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
@@ -26,9 +27,18 @@ func (h *Handler) Upload(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
 		return
 	}
-	role := c.GetString("role")
-	if role == "" {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Error with permissions"})
+
+	val, exists := c.Get("role")
+	if !exists {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Key 'role' does not exist in context"})
+		return
+	}
+
+	role, ok := val.(string)
+	if !ok {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error": fmt.Sprintf("Key 'role' exists but is type %T, not string", val),
+		})
 		return
 	}
 
@@ -62,7 +72,7 @@ func (h *Handler) Upload(c *gin.Context) {
 		ClassID:    uint(classID),
 	}
 
-	err = h.service.Upload(dto)
+	err = h.service.Upload(dto, role)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return

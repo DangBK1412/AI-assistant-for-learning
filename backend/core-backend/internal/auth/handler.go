@@ -16,30 +16,6 @@ func NewHandler(svc AuthService) *Handler {
 	return &Handler{svc: svc}
 }
 
-// POST /auth/register-students
-func (h *Handler) BulkRegister(c *gin.Context) {
-	var req BulkRegisterRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(400, gin.H{"error": "Invalid request: " + err.Error()})
-		return
-	}
-
-	// Only admin and teacher can create student accounts
-	role, _ := c.Get("role") // Get role from context (set by AuthMiddleware)
-
-	userRole, ok := role.(string)
-	if !ok {
-		c.JSON(500, gin.H{"error": "Error retrieving user role"})
-	}
-
-	if err := h.svc.BulkCreateStudents(userRole, req); err != nil {
-		c.JSON(500, gin.H{"error": "Error creating students: " + err.Error()})
-		return
-	}
-
-	c.JSON(200, gin.H{"message": "Succesfully created " + strconv.Itoa(len(req.Students)) + " students"})
-}
-
 // POST /auth/register-file-csv
 func (h *Handler) BulkRegisterCSV(c *gin.Context) {
 	fileHeader, err := c.FormFile("file")
@@ -63,19 +39,21 @@ func (h *Handler) BulkRegisterCSV(c *gin.Context) {
 	defer file.Close()
 
 	// Only admin and teacher can create student accounts
-	role, exists := c.Get("role") // Get role from context (set by AuthMiddleware)
+	val, exists := c.Get("role")
 	if !exists {
-		c.JSON(500, gin.H{"error": "User role not found in context"})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Key 'role' does not exist in context"})
 		return
 	}
 
-	userRole, ok := role.(string)
+	role, ok := val.(string)
 	if !ok {
-		c.JSON(500, gin.H{"error": "Error retrieving user role"})
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error": fmt.Sprintf("Key 'role' exists but is type %T, not string", val),
+		})
 		return
 	}
 
-	results, err := h.svc.ProcessBulkToCSV(file, uint(classID), userRole)
+	results, err := h.svc.ProcessBulkToCSV(file, uint(classID), role)
 	if err != nil {
 		c.JSON(500, gin.H{"error": "Error processing bulk registration: " + err.Error()})
 		return
@@ -109,27 +87,33 @@ func (h *Handler) BulkRegisterExcel(c *gin.Context) {
 	}
 	defer file.Close()
 
-	role, exists := c.Get("role") // Get role from context (set by AuthMiddleware)
+	val, exists := c.Get("role")
 	if !exists {
-		c.JSON(500, gin.H{"error": "User role not found in context"})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Key 'role' does not exist in context"})
 		return
 	}
 
-	userRole, ok := role.(string)
+	role, ok := val.(string)
 	if !ok {
-		c.JSON(500, gin.H{"error": "Error retrieving user role"})
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error": fmt.Sprintf("Key 'role' exists but is type %T, not string", val),
+		})
 		return
 	}
 
-	buf, err := h.svc.ProcessBulkToExcel(file, uint(classID), userRole)
+	buf, err := h.svc.ProcessBulkToExcel(file, uint(classID), role)
 	if err != nil {
 		c.JSON(500, gin.H{"error": "Lỗi xử lý file Excel"})
 		return
 	}
 
-	// Headler for excel
-	c.Header("Content-Disposition", "attachment; filename=results.xlsx")
-	c.Header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+	fileName := "results.xlsx"
+    c.Header("Content-Description", "File Transfer")
+    c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%s", fileName))
+    c.Header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    c.Header("Content-Transfer-Encoding", "binary")
+    c.Header("Content-Length", fmt.Sprintf("%d", buf.Len())) // Thêm dòng này
+    c.Header("Cache-Control", "no-cache")
 
 	c.Data(200, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buf.Bytes())
 }

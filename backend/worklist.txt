@@ -3,7 +3,7 @@
 2. Auth: thêm chức năng đăng nhập
 3. sửa register ko tự set role
 4. sửa math handler x
-5. 
+5. test register by csv, excel
 
 # Kiến trúc
 Cấu trúc backend:

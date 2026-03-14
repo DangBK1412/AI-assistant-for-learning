@@ -13,13 +13,13 @@ import (
 	"github.com/DangBK1412/backend/core-backend/internal/shared/middleware/auth"
 	"github.com/xuri/excelize/v2"
 	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
 )
 
 // for unit test
 type AuthService interface {
 	getUserByID(userID uint) (*models.User, error)
 	CreateAccount(creatorRole string, input RegisterRequest) (*models.User, error)
-	BulkCreateStudents(creatorRole string, req BulkRegisterRequest) error
 	Login(username, password string) (string, error)
 	ResetPassword(userID uint, newPassword string) error
 	UpdatePassword(userID uint, oldPassword, newPassword string) error
@@ -41,7 +41,6 @@ func (s *Service) getUserByID(userID uint) (*models.User, error) {
 }
 
 func (s *Service) CreateAccount(creatorRole string, input RegisterRequest) (*models.User, error) {
-
 	validRoles := map[string]bool{
 		"admin":   true,
 		"teacher": true,
@@ -60,7 +59,6 @@ func (s *Service) CreateAccount(creatorRole string, input RegisterRequest) (*mod
 		return nil, errors.New("Student does not have permission to create accounts")
 	}
 
-	// Hash mật khẩu
 	hashed, err := bcrypt.GenerateFromPassword([]byte(input.Password), bcrypt.DefaultCost)
 
 	if err != nil {
@@ -77,47 +75,12 @@ func (s *Service) CreateAccount(creatorRole string, input RegisterRequest) (*mod
 	return s.repo.CreateUser(user)
 }
 
-func (s *Service) BulkCreateStudents(creatorRole string, req BulkRegisterRequest) error {
-	if creatorRole == "student" {
-		return errors.New("permission denied")
-	}
-
-	_, err := s.academicService.GetClassroomByID(req.ClassID)
-	if err != nil {
-		return fmt.Errorf("classroom validation failed: %v", err)
-	}
-
-	var users []models.User
-
-	for _, item := range req.Students {
-
-		hashed, err := bcrypt.GenerateFromPassword(
-			[]byte(item.Password),
-			bcrypt.DefaultCost,
-		)
-		if err != nil {
-			return err
-		}
-
-		users = append(users, models.User{
-			Username:     item.Username,
-			PasswordHash: string(hashed),
-			Fullname:     item.Fullname,
-			Email:        item.Email,
-			Role:         "student", // fixed
-		})
-	}
-
-	return s.repo.CreateUsers(users)
-}
-
 func (s *Service) Login(username, password string) (string, error) {
 	user, err := s.repo.GetUserByUsername(username)
 	if err != nil {
 		return "", errors.New("invalid username or password")
 	}
 
-	// So khớp mật khẩu
 	err = bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password))
 	if err != nil {
 		return "", errors.New("invalid username or password")
@@ -151,7 +114,6 @@ func (s *Service) UpdatePassword(userID uint, oldPassword, newPassword string) e
 		return errors.New("user not found")
 	}
 
-	// So khớp mật khẩu cũ
 	err = bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(oldPassword))
 	if err != nil {
 		return errors.New("old password is incorrect")
@@ -169,65 +131,65 @@ func (s *Service) UpdatePassword(userID uint, oldPassword, newPassword string) e
 // ProcessBulkToCSV takes the original CSV records and
 // appends a new column with the registration result for each row
 func (s *Service) ProcessBulkToCSV(file io.Reader, classID uint, creatorRole string) (*bytes.Buffer, error) {
+	if creatorRole != "admin" && creatorRole != "teacher" {
+		return nil, errors.New("permission denied")
+	}
 
-	_, err := s.academicService.GetClassroomByID(uint(classID))
-	if err != nil {
+	if _, err := s.academicService.GetClassroomByID(classID); err != nil {
 		return nil, fmt.Errorf("classroom validation failed: %v", err)
 	}
 
-	buf := new(bytes.Buffer)
-	writer := csv.NewWriter(buf)
+	records, err := csv.NewReader(file).ReadAll()
+	if err != nil || len(records) <= 1 {
+		return nil, fmt.Errorf("invalid or empty CSV file")
+	}
 
-	reader := csv.NewReader(file)
-	records, err := reader.ReadAll()
+	hashed, _ := bcrypt.GenerateFromPassword([]byte("123456"), bcrypt.DefaultCost)
+	var students []*models.User
+	for i, row := range records {
+		if i == 0 || len(row) < 1 {
+			continue
+		}
+		email := row[0]
+		students = append(students, &models.User{
+			Username:     strings.Split(email, "@")[0],
+			Email:        email,
+			Fullname:     strings.Split(email, "@")[0],
+			Role:         "student",
+			PasswordHash: string(hashed),
+		})
+	}
+
+	err = s.repo.WithTransaction(func(tx *gorm.DB) error {
+		txAuthRepo := s.repo.NewWithDB(tx)
+
+		if err := txAuthRepo.CreateUsers(students); err != nil {
+			return err
+		}
+
+		enrollments := make([]models.ClassEnrollment, len(students))
+		for i, std := range students {
+			enrollments[i] = models.ClassEnrollment{
+				StudentID: std.ID,
+				ClassID:   classID,
+			}
+		}
+
+		return s.academicService.AssignStudentsToClassBulkWithTx(tx, enrollments)
+	})
 
 	if err != nil {
-		return nil, fmt.Errorf("failed to read CSV file: %v", err)
+		return nil, err
 	}
 
-	for i, row := range records {
-		if i == 0 {
-			newHeader := append(row, "Registration Result")
-			writer.Write(newHeader)
-			continue
-		}
-
-		if len(row) == 0 || (len(row) == 1 && row[0] == "") {
-			continue
-		}
-
-		email := row[0]
-		username := strings.Split(email, "@")[0]
-
-		input := RegisterRequest{
-			Username: username,
-			Password: "123456", // default password
-			Email:    email,
-			Fullname: username,
-			Role:     "student",
-		}
-
-		student, err := s.CreateAccount(creatorRole, input)
-
-		resultStatus := "Success"
-		if err != nil {
-			resultStatus = "Error: " + err.Error()
-		} else {
-			// Assign if student != nil
-			s.academicService.AssignStudentToClass(student.ID, classID)
-		}
-
-		newRow := append(row, resultStatus)
-		writer.Write(newRow)
-	}
-
-	writer.Flush()
-	return buf, writer.Error()
+	return s.generateResultCSV(records), nil
 }
 
 func (s *Service) ProcessBulkToExcel(file io.Reader, classID uint, creatorRole string) (*bytes.Buffer, error) {
-	_, err := s.academicService.GetClassroomByID(uint(classID))
-	if err != nil {
+	if creatorRole == "student" {
+		return nil, errors.New("permission denied")
+	}
+	if _, err := s.academicService.GetClassroomByID(classID); err != nil {
 		return nil, fmt.Errorf("classroom validation failed: %v", err)
 	}
 
@@ -239,49 +201,120 @@ func (s *Service) ProcessBulkToExcel(file io.Reader, classID uint, creatorRole s
 
 	sheetName := f.GetSheetName(0)
 	rows, err := f.GetRows(sheetName)
-	if err != nil {
-		return nil, err
+	if err != nil || len(rows) <= 1 {
+		return nil, fmt.Errorf("invalid or empty Excel file")
 	}
 
-	outF := excelize.NewFile()
-	defer outF.Close()
-	outSheet := "Results"
-	outF.SetSheetName("Sheet1", outSheet)
+	hashed, _ := bcrypt.GenerateFromPassword([]byte("123456"), bcrypt.DefaultCost)
+	var students []*models.User
 
 	for i, row := range rows {
+		if i == 0 || len(row) < 1 {
+			continue
+		}
+		email := row[0]
+		username := strings.Split(email, "@")[0]
+
+		students = append(students, &models.User{
+			Username:     username,
+			Email:        email,
+			Fullname:     username,
+			Role:         "student",
+			PasswordHash: string(hashed),
+		})
+	}
+
+	err = s.repo.WithTransaction(func(tx *gorm.DB) error {
+		// create temp repo for transaction
+		txAuthRepo := s.repo.NewWithDB(tx)
+
+		if err := txAuthRepo.CreateUsers(students); err != nil {
+			return err
+		}
+
+		enrollments := make([]models.ClassEnrollment, len(students))
+		for i, std := range students {
+			enrollments[i] = models.ClassEnrollment{
+				StudentID: std.ID,
+				ClassID:   classID,
+			}
+		}
+
+		return s.academicService.AssignStudentsToClassBulkWithTx(tx, enrollments)
+	})
+
+	if err != nil {
+		return nil, fmt.Errorf("bulk processing failed: %v", err)
+	}
+
+	return s.generateResultExcel(rows)
+}
+
+func (s *Service) generateResultCSV(records [][]string) *bytes.Buffer {
+	buf := new(bytes.Buffer)
+	writer := csv.NewWriter(buf)
+
+	for i, row := range records {
+		status := "Success"
+		if i == 0 {
+			status = "Registration Result"
+		}
+		writer.Write(append(row, status))
+	}
+
+	writer.Flush()
+	return buf
+}
+
+func (s *Service) generateResultExcel(rows [][]string) (*bytes.Buffer, error) {
+	outF := excelize.NewFile()
+	defer outF.Close()
+
+	outSheet := "Results"
+	outF.SetSheetName("Sheet1", outSheet)
+	outF.SetActiveSheet(0)
+
+	// 1. Tạo style cho Tiêu đề (Header)
+	headerStyle, _ := outF.NewStyle(&excelize.Style{
+		Font: &excelize.Font{Bold: true, Color: "#FFFFFF"},
+		Fill: excelize.Fill{Type: "pattern", Color: []string{"#4472C4"}, Pattern: 1}, // Màu xanh đậm
+		Alignment: &excelize.Alignment{Horizontal: "center"},
+	})
+
+	// 2. Tạo style cho chữ "Success" (Màu xanh lá)
+	successStyle, _ := outF.NewStyle(&excelize.Style{
+		Font: &excelize.Font{Bold: true, Color: "#006100"},
+		Fill: excelize.Fill{Type: "pattern", Color: []string{"#C6EFCE"}, Pattern: 1}, // Nền xanh nhạt
+	})
+
+	for i, row := range rows {
+		// Ghi dữ liệu từ các cột cũ
 		for colIdx, val := range row {
 			cell, _ := excelize.CoordinatesToCellName(colIdx+1, i+1)
 			outF.SetCellValue(outSheet, cell, val)
 		}
 
-		// result column = last column + 1
+		// Xử lý cột Status (Cột cuối cùng)
 		resColIdx := len(row) + 1
 		resCell, _ := excelize.CoordinatesToCellName(resColIdx, i+1)
 
 		if i == 0 {
+			// Định dạng cho Header
 			outF.SetCellValue(outSheet, resCell, "Registration Result")
-			continue
-		}
-
-		email := row[0]
-		username := strings.Split(email, "@")[0]
-		student, err := s.CreateAccount(creatorRole, RegisterRequest{
-			Username: username,
-			Email:    email,
-			Password: "123456",
-			Role:     "student",
-		})
-
-		resultStatus := "Success"
-		if err != nil {
-			resultStatus = "Error: " + err.Error()
+			outF.SetCellStyle(outSheet, resCell, resCell, headerStyle)
+			
+			// Apply style cho cả hàng header nếu muốn
+			lastColName, _ := excelize.CoordinatesToCellName(resColIdx, 1)
+			outF.SetCellStyle(outSheet, "A1", lastColName, headerStyle)
 		} else {
-			s.academicService.AssignStudentToClass(student.ID, classID)
+			// Định dạng cho dòng dữ liệu
+			outF.SetCellValue(outSheet, resCell, "Success")
+			outF.SetCellStyle(outSheet, resCell, resCell, successStyle)
 		}
-
-		outF.SetCellValue(outSheet, resCell, resultStatus)
 	}
 
-	// Export to buffer
+	// Tự động căn chỉnh độ rộng cột (Auto fit width)
+	outF.SetColWidth(outSheet, "A", "C", 25)
+
 	return outF.WriteToBuffer()
 }

@@ -35,19 +35,21 @@ func (h *Handler) GetClassroomByID(c *gin.Context) {
 
 // POST /academic/classrooms
 func (h *Handler) CreateClassroom(c *gin.Context) {
-	var classroom models.Classes
+	var classroom models.Class
 	if err := c.ShouldBindJSON(&classroom); err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
+
 	err := h.svc.CreateClassroom(&classroom)
 	if err != nil {
 		c.JSON(500, gin.H{"error": "Failed to create classroom"})
 		return
 	}
-	c.JSON(201, classroom)
+	c.JSON(201, gin.H{"success": "Classroom Created"})
 }
 
+// POST /academic/semesters
 func (h *Handler) CreateSemester(c *gin.Context) {
 	var semester models.Semester
 	if err := c.ShouldBindJSON(&semester); err != nil {
@@ -59,7 +61,7 @@ func (h *Handler) CreateSemester(c *gin.Context) {
 		c.JSON(500, gin.H{"error": "Failed to create semester"})
 		return
 	}
-	c.JSON(201, semester)
+	c.JSON(201, gin.H{"success": "Semester Created"})
 }
 
 // test endpoint to assign student to class
