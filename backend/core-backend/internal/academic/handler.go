@@ -63,17 +63,3 @@ func (h *Handler) CreateSemester(c *gin.Context) {
 	}
 	c.JSON(201, gin.H{"success": "Semester Created"})
 }
-
-// test endpoint to assign student to class
-// func (h *Handler) AssignStudentToClass(c *gin.Context) {
-// 	var req AssignStudentToClassRequest
-// 	if err := c.ShouldBindJSON(&req); err != nil {
-// 		c.JSON(400, gin.H{"error": err.Error()})
-// 		return
-// 	}
-// 	err := h.svc.AssignStudentToClass(req.StudentID, req.ClassID)
-// 	if err != nil {
-// 		c.JSON(500, gin.H{"error": "Failed to assign student to class: " + err.Error()})
-// 		return
-// 	}
-// }

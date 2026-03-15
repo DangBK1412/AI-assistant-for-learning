@@ -11,3 +11,11 @@ type MistakeLog struct {
 	MessageID   uint   `json:"message_id"`
 	CreatedAt   time.Time
 }
+
+type Topic struct {
+    ID         uint      `gorm:"primaryKey"`
+    ParentID   *uint     `json:"parent_id"` // pointer because nullable (root)
+    TopicName  string    `json:"topic_name" gorm:"column:topic_name"`
+    GradeLevel int       `json:"grade_level"`
+    CreatedAt  time.Time `json:"created_at"`
+}

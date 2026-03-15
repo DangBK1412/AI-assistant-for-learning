@@ -13,6 +13,7 @@ import (
 
 type ChatService interface {
 	ProcessMessage(sessionID uint, studentID uint, classID uint, content string) (*models.Message, error)
+	CreateNewChatSession(studentID uint, classID uint, title string) (*models.ChatSession, error)
 }
 
 type Service struct {
@@ -22,10 +23,11 @@ type Service struct {
 	HTTPClient    *http.Client
 }
 
-func NewService(repo ChatRepository, aiURL string) *Service {
+func NewService(repo ChatRepository, reportService report.ReportService, aiURL string) *Service {
 	return &Service{
-		repo:         repo,
-		AIServiceURL: aiURL,
+		repo:          repo,
+		reportService: reportService,
+		AIServiceURL:  aiURL,
 		HTTPClient: &http.Client{
 			Timeout: time.Second * 30,
 		},
@@ -72,16 +74,16 @@ func (s *Service) ProcessMessage(sessionID uint, studentID uint, classID uint, c
 		SessionID:      sessionID,
 		SenderRole:     "assistant",
 		Content:        aiResponse,
-		ReasoningSteps: datatypes.JSON(reasoningJSON), // GORM sẽ tự handle nếu field này là JSONB/string
+		ReasoningSteps: datatypes.JSON(reasoningJSON),
 	}
 	err := s.repo.SaveMessage(aiMsg)
 
-	if !analysis.IsCorrect { // Dùng IsCorrect đồng nhất với DTO
+	if !analysis.IsCorrect {
 		mistake := &models.MistakeLog{
 			StudentID:   studentID,
 			ClassID:     classID,
 			TopicID:     analysis.TopicID,
-			MistakeType: analysis.ErrorCategory, // Dùng Category (Logic/Calculation) để dễ GROUP BY
+			MistakeType: analysis.ErrorCategory,
 			MessageID:   aiMsg.ID,
 		}
 		s.reportService.SaveMistake(mistake)
@@ -90,13 +92,12 @@ func (s *Service) ProcessMessage(sessionID uint, studentID uint, classID uint, c
 	return aiMsg, err
 }
 
-// Hàm giả lập phản hồi từ AI (FastAPI/LLM)
 // MOCK AI FUNCTION
 func (s *Service) mockAIAnalyzer(input string) (string, report.AIAnalysisDTO) {
 	return "Em hãy kiểm tra lại hằng đẳng thức nhé.", report.AIAnalysisDTO{
 		TopicID:        101,
 		IsCorrect:      false,
-		DetectedErrors: []string{"Quên khai căn", "Nhầm dấu"}, // Khởi tạo slice đúng cách
+		DetectedErrors: []string{"Quên khai căn", "Nhầm dấu"},
 		ErrorCategory:  "Logic",
 		ReasoningSteps: []string{
 			"B1: Nhận diện hằng đẳng thức a^2 - b^2",
@@ -104,4 +105,26 @@ func (s *Service) mockAIAnalyzer(input string) (string, report.AIAnalysisDTO) {
 			"B3: Phát hiện lỗi quên lấy căn bậc hai của 4",
 		},
 	}
+}
+
+func (s *Service) CreateNewChatSession(studentID uint, classID uint, title string) (*models.ChatSession, error) {
+	if title == "" {
+		title = "New Chat Session - " + time.Now().Format("02/01 15:04")
+	}
+
+	// if s.repo == nil {
+	// 	return nil, fmt.Errorf("ChatRepository is not initialized")
+	// }
+
+	cID := classID
+
+	session := &models.ChatSession{
+		StudentID:     studentID,
+		ClassID:       &cID,
+		Title:         title,
+		SessionStatus: "active",
+	}
+
+	err := s.repo.CreateSession(session)
+	return session, err
 }

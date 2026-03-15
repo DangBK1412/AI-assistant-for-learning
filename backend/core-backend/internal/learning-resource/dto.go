@@ -18,15 +18,13 @@ type UploadDocument struct {
 	Subject    string
 }
 
-// Tham số gửi lên từ Frontend
 type ResourceFilterDTO struct {
     GradeID   int    `form:"grade_level"` // 6, 7, 8, 9
-    Subject   string `form:"subject"`     // Toán, Lý...
-    Page      int    `form:"page"`        // Trang hiện tại
-    PageSize  int    `form:"page_size"`   // Số lượng item mỗi trang
+    Subject   string `form:"subject"`     // Math
+    Page      int    `form:"page"`        // current page
+    PageSize  int    `form:"page_size"`   // items per page
 }
 
-// Dữ liệu trả về cho Frontend
 type ResourceItemDTO struct {
     ID         uint      `json:"id"`
     Title      string    `json:"title"`

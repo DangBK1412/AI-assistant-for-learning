@@ -5,12 +5,14 @@ import (
 	"github.com/DangBK1412/backend/core-backend/internal/auth"
 	"github.com/DangBK1412/backend/core-backend/internal/chat"
 	learningresource "github.com/DangBK1412/backend/core-backend/internal/learning-resource"
+	"github.com/DangBK1412/backend/core-backend/internal/report"
 )
 
 // AppContainer holds references to all services used in the application
 type AppContainer struct {
-	AuthService     *auth.Service
-	AcademicService *academic.Service
-	ChatService     *chat.Service
-	LearningResourceService *learningresource.Service
+	AuthService             auth.AuthService
+	AcademicService         academic.AcademicService
+	ReportService           report.ReportService
+	ChatService             chat.ChatService
+	LearningResourceService learningresource.ResourceService
 }

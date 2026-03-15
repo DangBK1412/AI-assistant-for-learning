@@ -11,7 +11,7 @@ import (
 var visitors = make(map[string]*rate.Limiter)
 var mu sync.Mutex
 
-// Lấy limiter cho mỗi IP
+// get limiter for each ip
 func getVisitor(ip string) *rate.Limiter {
 	mu.Lock()
 	defer mu.Unlock()

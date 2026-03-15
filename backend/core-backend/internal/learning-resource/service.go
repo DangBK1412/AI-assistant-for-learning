@@ -150,7 +150,7 @@ func (s *Service) Delete(documentID uint) error {
 }
 
 func (s *Service) ListFiles(filter ResourceFilterDTO) (map[string]interface{}, error) {
-	// 1. Đảm bảo các giá trị phân trang mặc định hợp lệ
+	// valid paging
 	if filter.Page <= 0 {
 		filter.Page = 1
 	}
@@ -158,21 +158,19 @@ func (s *Service) ListFiles(filter ResourceFilterDTO) (map[string]interface{}, e
 		filter.PageSize = 10
 	}
 
-	// 2. Gọi Repository để lấy dữ liệu và tổng số bản ghi
-	// Đây là nơi áp dụng logic phân tầng: Service gọi Repo
 	files, total, err := s.repo.GetFiles(filter)
 	if err != nil {
 		return nil, err
 	}
 
-	// 3. Tính toán Metadata phục vụ cho Frontend hiển thị UI phân trang
+	// 3. calculate metadata for paging in frontend
 	totalPages := int(math.Ceil(float64(total) / float64(filter.PageSize)))
 
-	// Trả về map để dễ dàng đóng gói thành JSON ở handler
+	// return map for json
 	// TODO: Change to use dto for type-safe
 	return map[string]interface{}{
-		"items":        files, // Danh sách tài liệu của trang hiện tại
-		"total":        total, // Tổng số bản ghi thỏa điều kiện lọc
+		"items":        files,
+		"total":        total,
 		"current_page": filter.Page,
 		"page_size":    filter.PageSize,
 		"total_pages":  totalPages,

@@ -152,6 +152,17 @@ CREATE TABLE messages (
 );
 
 -- =========================
+-- TOPICS
+-- =========================
+CREATE TABLE topics (
+    id SERIAL PRIMARY KEY,
+    parent_id INTEGER REFERENCES topics(id), -- Để phân cấp: Đại số -> Chương 1 -> Bài 1
+    topic_name VARCHAR(255) NOT NULL,
+    grade_level INTEGER,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- =========================
 -- STUDENT PROGRESS
 -- =========================
 CREATE TABLE student_progress (
@@ -163,17 +174,6 @@ CREATE TABLE student_progress (
     total_problems_solved INTEGER DEFAULT 0,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
-
--- =========================
--- TOPICS
--- =========================
-CREATE TABLE topics (
-    id SERIAL PRIMARY KEY,
-    parent_id INTEGER REFERENCES topics(id), -- Để phân cấp: Đại số -> Chương 1 -> Bài 1
-    topic_name VARCHAR(255) NOT NULL,
-    grade_level INTEGER,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 -- =========================
@@ -249,3 +249,5 @@ SELECT
 WHERE NOT EXISTS (
     SELECT 1 FROM users WHERE username = 'teacher'
 );
+
+INSERT INTO topics (id, topic_name, grade_level) VALUES (1, 'Chủ đề Test', 9);

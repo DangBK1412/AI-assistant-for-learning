@@ -117,8 +117,7 @@ type MathRequest struct {
 // 	w.Write(aiResp)
 // }
 
-// POST /chat/:id
-// POST /chat/:id
+// POST /chat-sessions/:id
 func (h *Handler) SendMessage(c *gin.Context) {
 	sessionIDParam := c.Param("id")
 	sessionID, err := strconv.Atoi(sessionIDParam)
@@ -127,10 +126,15 @@ func (h *Handler) SendMessage(c *gin.Context) {
 		return
 	}
 
-	// mock data
-	studentID := c.MustGet("userID").(uint)
+	val, exists := c.Get("userID")
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Không tìm thấy userID trong context"})
+		return
+	}
+	studentID := val.(uint)
 
-	classID := 101
+	// mock data
+	classID := 1
 
 	var input struct {
 		Content string `json:"content" binding:"required"`
@@ -148,4 +152,33 @@ func (h *Handler) SendMessage(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, aiMsg)
+}
+
+// POST /chat-sessions
+func (h *Handler) CreateSession(c *gin.Context) {
+	// from context
+	val, exists := c.Get("userID")
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "userID not found in context"})
+		return
+	}
+	studentID := val.(uint)
+
+	var input struct {
+		ClassID uint   `json:"class_id" binding:"required"`
+		Title   string `json:"title"`
+	}
+
+	if err := c.ShouldBindJSON(&input); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "ClassID missing"})
+		return
+	}
+
+	newSession, err := h.svc.CreateNewChatSession(studentID, input.ClassID, input.Title)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Can't create chat session"})
+		return
+	}
+
+	c.JSON(http.StatusCreated, newSession)
 }

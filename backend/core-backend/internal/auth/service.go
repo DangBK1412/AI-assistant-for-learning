@@ -286,32 +286,32 @@ func (s *Service) generateResultExcel(rows [][]string) (*bytes.Buffer, error) {
 	})
 
 	for i, row := range rows {
-		// Ghi dữ liệu từ các cột cũ
+		// write data from old rows
 		for colIdx, val := range row {
 			cell, _ := excelize.CoordinatesToCellName(colIdx+1, i+1)
 			outF.SetCellValue(outSheet, cell, val)
 		}
 
-		// Xử lý cột Status (Cột cuối cùng)
+		// Add status row
 		resColIdx := len(row) + 1
 		resCell, _ := excelize.CoordinatesToCellName(resColIdx, i+1)
 
 		if i == 0 {
-			// Định dạng cho Header
+			// define header
 			outF.SetCellValue(outSheet, resCell, "Registration Result")
 			outF.SetCellStyle(outSheet, resCell, resCell, headerStyle)
 			
-			// Apply style cho cả hàng header nếu muốn
+			// Apply style for all header
 			lastColName, _ := excelize.CoordinatesToCellName(resColIdx, 1)
 			outF.SetCellStyle(outSheet, "A1", lastColName, headerStyle)
 		} else {
-			// Định dạng cho dòng dữ liệu
+			// define data row
 			outF.SetCellValue(outSheet, resCell, "Success")
 			outF.SetCellStyle(outSheet, resCell, resCell, successStyle)
 		}
 	}
 
-	// Tự động căn chỉnh độ rộng cột (Auto fit width)
+	// config auto-fit
 	outF.SetColWidth(outSheet, "A", "C", 25)
 
 	return outF.WriteToBuffer()

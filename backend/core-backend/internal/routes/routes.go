@@ -8,6 +8,7 @@ import (
 	"github.com/DangBK1412/backend/core-backend/internal/auth" // auth handler
 	"github.com/DangBK1412/backend/core-backend/internal/chat"
 	learningresource "github.com/DangBK1412/backend/core-backend/internal/learning-resource"
+	"github.com/DangBK1412/backend/core-backend/internal/report"
 	"github.com/DangBK1412/backend/core-backend/internal/shared/middleware"
 	. "github.com/DangBK1412/backend/core-backend/internal/shared/middleware/auth"
 	"github.com/gin-contrib/cors"
@@ -40,6 +41,7 @@ func SetupRouter(container *app.AppContainer) *gin.Engine {
 	protected.Use(AuthMiddleware())
 	{
 		registerAcademicRoutes(protected, container.AcademicService)
+		registerReportRoutes(protected, container.ReportService)
 		registerChatRoutes(protected, container.ChatService)
 		registerLearningResourceRoutes(protected, container.LearningResourceService)
 	}
@@ -47,7 +49,7 @@ func SetupRouter(container *app.AppContainer) *gin.Engine {
 	return router
 }
 
-func registerAuthRoutes(routeGroup *gin.RouterGroup, service *auth.Service) {
+func registerAuthRoutes(routeGroup *gin.RouterGroup, service auth.AuthService) {
 	handler := auth.NewHandler(service)
 	auth := routeGroup.Group("/auth")
 
@@ -68,17 +70,17 @@ func registerAuthRoutes(routeGroup *gin.RouterGroup, service *auth.Service) {
 	}
 }
 
-// TODO fix chat service use app container instead of passing aiURL and db separately
-func registerChatRoutes(routeGroup *gin.RouterGroup, svc *chat.Service) {
+func registerChatRoutes(routeGroup *gin.RouterGroup, svc chat.ChatService) {
 	handler := chat.NewHandler(svc)
 	// register.POST("/solve", h.Solve)
 	// register.GET("/health", h.HealthCheck)
-	chat := routeGroup.Group("/chat")
+	chat := routeGroup.Group("/chat-sessions")
 
+	chat.POST("", handler.CreateSession)
 	chat.POST("/:id", handler.SendMessage)
 }
 
-func registerAcademicRoutes(routeGroup *gin.RouterGroup, service *academic.Service) {
+func registerAcademicRoutes(routeGroup *gin.RouterGroup, service academic.AcademicService) {
 	handler := academic.NewHandler(service)
 	academic := routeGroup.Group("/academic")
 
@@ -87,13 +89,20 @@ func registerAcademicRoutes(routeGroup *gin.RouterGroup, service *academic.Servi
 	academic.POST("/semesters", handler.CreateSemester)
 }
 
-func registerLearningResourceRoutes(routeGroup *gin.RouterGroup, service *learningresource.Service) {
+func registerLearningResourceRoutes(routeGroup *gin.RouterGroup, service learningresource.ResourceService) {
 	handler := learningresource.NewHandler(service)
 	learningresource := routeGroup.Group("/learning-resources/files")
 
+	learningresource.GET("", handler.GetFiles)
 	learningresource.POST("/uploads", handler.Upload)
 	learningresource.GET("/:id/views", handler.View)
 	learningresource.GET("/:id/downloads", handler.Download)
 	learningresource.DELETE("/:id", handler.Delete)
-	learningresource.GET("/", handler.GetFiles)
+}
+
+func registerReportRoutes(routeGroup *gin.RouterGroup, service report.ReportService) {
+	handler := report.NewHandler(service)
+	report := routeGroup.Group("/reports")
+
+	report.GET("/topics/:id", handler.GetTopicReport)
 }

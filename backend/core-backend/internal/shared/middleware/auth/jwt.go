@@ -47,33 +47,33 @@ func AuthMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var tokenString string
 
-		// 1. Thử lấy từ Cookie trước (Ưu tiên cho Web)
+		// Try get token from cookies
 		cookieToken, err := c.Cookie("token")
 
 		if err == nil {
 			tokenString = cookieToken
 		} else {
-			// 2. Nếu không có Cookie, thử lấy từ Header (Dự phòng cho Postman/Mobile)
+			// Try get token from header
 			authHeader := c.GetHeader("Authorization")
 			if authHeader != "" {
 				tokenString = strings.TrimPrefix(authHeader, "Bearer ")
 			}
 		}
 
-		// Nếu cả 2 đều không có token
+		// both dont have token
 		if tokenString == "" {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized: Missing token"})
 			return
 		}
 
-		// 3. Parse và Verify Token
+		// Parse and Verify Token
 		claims, err := ParseToken(tokenString)
 		if err != nil {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized: Invalid token"})
 			return
 		}
 
-		// 4. Lưu thông tin vào context để các handler sau sử dụng
+		// Save to context
 		c.Set("userID", claims.UserID)
 		c.Set("role", claims.Role)
 

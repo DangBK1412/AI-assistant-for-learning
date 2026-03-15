@@ -4,7 +4,6 @@ import (
 	"time"
 
 	"github.com/DangBK1412/backend/core-backend/internal/models"
-	"github.com/DangBK1412/backend/core-backend/internal/storage"
 )
 
 type ReportService interface {
@@ -13,45 +12,51 @@ type ReportService interface {
 }
 
 type Service struct {
-	storage storage.Storage
-	repo    ReportRepository
+	repo ReportRepository
 }
 
-func NewService(storage storage.Storage, repository ReportRepository) *Service {
-	return &Service{storage: storage, repo: repository}
+func NewService(repository ReportRepository) *Service {
+	return &Service{repo: repository}
 }
 
 func (s *Service) GetTopicReport(topicID uint, classID uint) (*TopicReportResponse, error) {
-	// 1. Lấy thông tin cơ bản về Topic (Tên, khối lớp) từ bảng topics
 	var topicInfo struct {
-		Name       string
-		GradeLevel uint
-	}
-	if err := s.repo.GetDB().Table("topics").Select("topic_name, grade_level").Where("id = ?", topicID).Scan(&topicInfo).Error; err != nil {
-		return nil, err
+		Name       string `gorm:"column:name"`
+		GradeLevel uint   `gorm:"column:grade_level"`
 	}
 
-	// 2. Lấy các chỉ số tổng hợp
-	summary, err := s.repo.GetTopicSummary(topicID, classID)
+	err := s.repo.GetDB().Table("topics").
+		Select("topic_name as name, grade_level").
+		Where("id = ?", topicID).
+		Scan(&topicInfo).Error
+
 	if err != nil {
 		return nil, err
 	}
 
-	// 3. Lấy phân tích lỗi sai (MistakeStat)
+	summary, err := s.repo.GetTopicSummary(topicID, classID)
+	if err != nil || summary == nil {
+		summary = &ReportSummary{TotalStudents: 0, AverageMastery: 0}
+	}
+
 	mistakeStats, err := s.repo.GetMistakeStats(topicID, classID)
 	if err != nil {
-		return nil, err
+		mistakeStats = []MistakeStat{}
 	}
 
-	// Tính % cho từng loại lỗi
+	// Calculate % each mistake
 	var totalMistakes int
-	for _, s := range mistakeStats {
-		totalMistakes += s.Count
+	for _, ms := range mistakeStats {
+		totalMistakes += ms.Count
 	}
 	for i := range mistakeStats {
 		if totalMistakes > 0 {
 			mistakeStats[i].Percentage = (float64(mistakeStats[i].Count) / float64(totalMistakes)) * 100
 		}
+	}
+
+	if mistakeStats == nil {
+		mistakeStats = []MistakeStat{}
 	}
 
 	return &TopicReportResponse{

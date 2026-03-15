@@ -62,7 +62,7 @@ func (r *Repository) GetSemesterByID(semesterID uint) (*models.Semester, error) 
 func (r *Repository) CreateSemester(semester *models.Semester) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
 		if semester.IsActive {
-			// Deactivate các semester khác
+			// Deactivate other semester
 			if err := tx.Model(&models.Semester{}).
 				Where("is_active = ?", true).
 				Update("is_active", false).Error; err != nil {

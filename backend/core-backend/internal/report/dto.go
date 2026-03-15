@@ -15,14 +15,14 @@ type TopicReportResponse struct {
 
 type ReportSummary struct {
 	TotalStudents  uint     `json:"total_students"`
-	AverageMastery float64 `json:"average_mastery"` // Điểm trung bình cả lớp (0-100)
-	CompletionRate float64 `json:"completion_rate"` // % học sinh đã hoàn thành bài tập chủ đề này
+	AverageMastery float64 `json:"average_mastery"` // AverageScore (0-10)
+	CompletionRate float64 `json:"completion_rate"`
 }
 
 type MistakeStat struct {
-	Type       string  `json:"type"`       // Ví dụ: "Tính toán", "Logic", "Kiến thức"
-	Count      int     `json:"count"`      // Số lần mắc lỗi
-	Percentage float64 `json:"percentage"` // % trên tổng số lỗi của chủ đề
+	Type       string  `json:"type"`       // Example: "Calculate", "Logic", "Knowledge"
+	Count      int     `json:"count"`      // Mistake count
+	Percentage float64 `json:"percentage"` // % per topic
 }
 
 type StudentShortInfo struct {
@@ -36,7 +36,7 @@ type AIAnalysisDTO struct {
 	Answer         string   `json:"answer"`
 	TopicID        uint      `json:"topic_id"`
 	IsCorrect      bool     `json:"is_correct"`
-	DetectedErrors []string `json:"detected_errors"` // ["Sai dấu", "Quên điều kiện"]
+	DetectedErrors []string `json:"detected_errors"` // ["Wrong operator", "missing constraint"]
 	ErrorCategory  string   `json:"error_category"`  // "Calculation" | "Logic" | "Concept"
 	ReasoningSteps []string `json:"reasoning_steps"`
 }

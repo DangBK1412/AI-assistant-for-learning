@@ -10,6 +10,7 @@ import (
 	"github.com/DangBK1412/backend/core-backend/internal/chat"
 	learningresource "github.com/DangBK1412/backend/core-backend/internal/learning-resource"
 	"github.com/DangBK1412/backend/core-backend/internal/models"
+	"github.com/DangBK1412/backend/core-backend/internal/report"
 	"github.com/DangBK1412/backend/core-backend/internal/routes"
 	"github.com/DangBK1412/backend/core-backend/internal/shared/database" // posgres database
 	"github.com/DangBK1412/backend/core-backend/internal/storage"
@@ -21,7 +22,7 @@ func main() {
 	db := database.PostgresConnectDB()
 	cfg := config.Load()
 
-	// runMigration(db)
+	runMigration(db)
 
 	localStorage := storage.NewLocalStorage("./uploads")
 
@@ -29,13 +30,15 @@ func main() {
 	authRepo := auth.NewRepository(db)
 	academicRepo := academic.NewRepository(db)
 	learningResourceRepo := learningresource.NewRepository(db)
+	reportRepo := report.NewRepository(db)
 	chatRepo := chat.NewRepository(db)
 
 	// init service
 	academicService := academic.NewService(academicRepo)
 	authService := auth.NewService(authRepo, academicService)
 	learningResourceService := learningresource.NewService(localStorage, learningResourceRepo)
-	chatService := chat.NewService(chatRepo, cfg.AiServiceURL)
+	reportService := report.NewService(reportRepo)
+	chatService := chat.NewService(chatRepo, reportService, cfg.AiServiceURL)
 
 	// init app container
 	app := &app.AppContainer{
@@ -43,6 +46,7 @@ func main() {
 		AcademicService:         academicService,
 		LearningResourceService: learningResourceService,
 		ChatService:             chatService,
+		ReportService:           reportService,
 	}
 
 	// ai service health check before start server
@@ -76,22 +80,20 @@ func startCron(db *gorm.DB) {
 
 func runMigration(db *gorm.DB) {
 	log.Println("Running database migrations...")
+
 	err := db.AutoMigrate(
 		&models.User{},
 		&models.Semester{},
 		&models.Class{},
 		&models.ClassEnrollment{},
-		// &models.UserSession{},
-		&models.Document{},
-		&models.KnowledgeBase{},
-		&models.TeacherResource{},
-		// &models.ChatSession{},
-		// &models.Message{},
-		// &models.StudentProgress{},
-		// &models.MistakeLog{},
+		&models.ChatSession{},
+		&models.Message{},
+		&models.MistakeLog{},
 	)
+
 	if err != nil {
-		log.Fatalf("Failed to migrate database: %v", err)
+		log.Printf("Migration error: %v", err)
+	} else {
+		log.Println("Database migration completed successfully!")
 	}
-	log.Println("Database migration completed successfully!")
 }
