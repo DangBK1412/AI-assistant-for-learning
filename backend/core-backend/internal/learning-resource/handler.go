@@ -12,10 +12,10 @@ import (
 )
 
 type Handler struct {
-	service *Service
+	service ResourceService
 }
 
-func NewHandler(service *Service) *Handler {
+func NewHandler(service ResourceService) *Handler {
 	return &Handler{service: service}
 }
 

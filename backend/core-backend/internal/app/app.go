@@ -11,6 +11,6 @@ import (
 type AppContainer struct {
 	AuthService     *auth.Service
 	AcademicService *academic.Service
-	ChatService     *chat.MathHandler
+	ChatService     *chat.Service
 	LearningResourceService *learningresource.Service
 }

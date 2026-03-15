@@ -6,6 +6,7 @@ import (
 	"github.com/DangBK1412/backend/core-backend/internal/academic"
 	"github.com/DangBK1412/backend/core-backend/internal/app"
 	"github.com/DangBK1412/backend/core-backend/internal/auth" // auth handler
+	"github.com/DangBK1412/backend/core-backend/internal/chat"
 	learningresource "github.com/DangBK1412/backend/core-backend/internal/learning-resource"
 	"github.com/DangBK1412/backend/core-backend/internal/shared/middleware"
 	. "github.com/DangBK1412/backend/core-backend/internal/shared/middleware/auth"
@@ -39,7 +40,7 @@ func SetupRouter(container *app.AppContainer) *gin.Engine {
 	protected.Use(AuthMiddleware())
 	{
 		registerAcademicRoutes(protected, container.AcademicService)
-		// registerChatRoutes(api, container.ChatService)
+		registerChatRoutes(protected, container.ChatService)
 		registerLearningResourceRoutes(protected, container.LearningResourceService)
 	}
 
@@ -68,11 +69,14 @@ func registerAuthRoutes(routeGroup *gin.RouterGroup, service *auth.Service) {
 }
 
 // TODO fix chat service use app container instead of passing aiURL and db separately
-// func registerChatRoutes(register *gin.Engine, svc *chat.Service) {
-// 	h := chat.NewMathHandler(svc)
-// 	register.POST("/solve", h.Solve)
-// 	register.GET("/health", h.HealthCheck)
-// }
+func registerChatRoutes(routeGroup *gin.RouterGroup, svc *chat.Service) {
+	handler := chat.NewHandler(svc)
+	// register.POST("/solve", h.Solve)
+	// register.GET("/health", h.HealthCheck)
+	chat := routeGroup.Group("/chat")
+
+	chat.POST("/:id", handler.SendMessage)
+}
 
 func registerAcademicRoutes(routeGroup *gin.RouterGroup, service *academic.Service) {
 	handler := academic.NewHandler(service)

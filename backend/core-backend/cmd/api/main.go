@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"log"
 
 	"github.com/DangBK1412/backend/core-backend/config" // database migrations
@@ -30,25 +29,28 @@ func main() {
 	authRepo := auth.NewRepository(db)
 	academicRepo := academic.NewRepository(db)
 	learningResourceRepo := learningresource.NewRepository(db)
+	chatRepo := chat.NewRepository(db)
 
 	// init service
 	academicService := academic.NewService(academicRepo)
 	authService := auth.NewService(authRepo, academicService)
 	learningResourceService := learningresource.NewService(localStorage, learningResourceRepo)
+	chatService := chat.NewService(chatRepo, cfg.AiServiceURL)
 
 	// init app container
 	app := &app.AppContainer{
 		AuthService:             authService,
 		AcademicService:         academicService,
 		LearningResourceService: learningResourceService,
+		ChatService:             chatService,
 	}
 
 	// ai service health check before start server
-	ai_err := chat.WaitForAIService(cfg.AiServiceURL, 10)
-	if ai_err != nil {
-		fmt.Println(ai_err)
-		// os.Exit(1) // crash container for restart
-	}
+	// ai_err := chat.WaitForAIService(cfg.AiServiceURL, 10)
+	// if ai_err != nil {
+	// 	fmt.Println(ai_err)
+	// 	// os.Exit(1) // crash container for restart
+	// }
 
 	// startCron(db)
 

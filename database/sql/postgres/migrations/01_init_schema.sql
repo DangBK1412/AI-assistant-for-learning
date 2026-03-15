@@ -141,6 +141,8 @@ CREATE TABLE messages (
     id SERIAL PRIMARY KEY,
     session_id INTEGER REFERENCES chat_sessions(id) ON DELETE CASCADE,
     sender_role VARCHAR(20) CHECK (sender_role IN ('user', 'assistant')),
+    rating INTEGER CHECK (rating BETWEEN 1 AND 5),
+    user_feedback TEXT,
     content TEXT NOT NULL,
     message_type VARCHAR(20) DEFAULT 'text',
     ocr_data JSONB,
@@ -155,11 +157,23 @@ CREATE TABLE messages (
 CREATE TABLE student_progress (
     id SERIAL PRIMARY KEY,
     student_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
-    topic_name VARCHAR(100),
+    topic_id INTEGER REFERENCES topics(id),
+    last_interaction_at TIMESTAMP,
     mastery_score FLOAT DEFAULT 0.0,
     total_problems_solved INTEGER DEFAULT 0,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- =========================
+-- TOPICS
+-- =========================
+CREATE TABLE topics (
+    id SERIAL PRIMARY KEY,
+    parent_id INTEGER REFERENCES topics(id), -- Để phân cấp: Đại số -> Chương 1 -> Bài 1
+    topic_name VARCHAR(255) NOT NULL,
+    grade_level INTEGER,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 -- =========================
@@ -169,6 +183,8 @@ CREATE TABLE mistake_logs (
     id SERIAL PRIMARY KEY,
     student_id INTEGER REFERENCES users(id),
     class_id INTEGER REFERENCES classes(id),
+    message_id INTEGER REFERENCES messages(id),
+    topic_id INTEGER REFERENCES topics(id),
     mistake_type VARCHAR(100),
     description TEXT,
     original_problem TEXT,

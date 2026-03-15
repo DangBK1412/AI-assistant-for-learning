@@ -274,17 +274,15 @@ func (s *Service) generateResultExcel(rows [][]string) (*bytes.Buffer, error) {
 	outF.SetSheetName("Sheet1", outSheet)
 	outF.SetActiveSheet(0)
 
-	// 1. Tạo style cho Tiêu đề (Header)
 	headerStyle, _ := outF.NewStyle(&excelize.Style{
 		Font: &excelize.Font{Bold: true, Color: "#FFFFFF"},
-		Fill: excelize.Fill{Type: "pattern", Color: []string{"#4472C4"}, Pattern: 1}, // Màu xanh đậm
+		Fill: excelize.Fill{Type: "pattern", Color: []string{"#4472C4"}, Pattern: 1}, //blue
 		Alignment: &excelize.Alignment{Horizontal: "center"},
 	})
 
-	// 2. Tạo style cho chữ "Success" (Màu xanh lá)
 	successStyle, _ := outF.NewStyle(&excelize.Style{
 		Font: &excelize.Font{Bold: true, Color: "#006100"},
-		Fill: excelize.Fill{Type: "pattern", Color: []string{"#C6EFCE"}, Pattern: 1}, // Nền xanh nhạt
+		Fill: excelize.Fill{Type: "pattern", Color: []string{"#C6EFCE"}, Pattern: 1}, // green
 	})
 
 	for i, row := range rows {

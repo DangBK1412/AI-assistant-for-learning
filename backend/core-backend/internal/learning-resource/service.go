@@ -10,15 +10,21 @@ import (
 
 	"github.com/DangBK1412/backend/core-backend/internal/models"
 	"github.com/DangBK1412/backend/core-backend/internal/storage"
-	"gorm.io/gorm"
 )
+
+type ResourceService interface {
+	Upload(dto UploadDocument, creatorRole string) error
+	Read(documentID uint) (io.ReadCloser, *models.Document, error)
+	ListFiles(filter ResourceFilterDTO) (map[string]interface{}, error)
+	Delete(documentID uint) error
+}
 
 type Service struct {
 	storage storage.Storage
-	repo    *Repository
+	repo    ResourceRepository
 }
 
-func NewService(storage storage.Storage, repository *Repository) *Service {
+func NewService(storage storage.Storage, repository ResourceRepository) *Service {
 	return &Service{storage: storage, repo: repository}
 }
 
@@ -124,7 +130,7 @@ func (s *Service) Delete(documentID uint) error {
 		return err
 	}
 
-	return s.repo.db.Transaction(func(tx *gorm.DB) error {
+	return s.repo.WithTransaction(func(txRepo *Repository) error {
 
 		// delete file in storage
 		if err := s.storage.Delete(doc.FilePath); err != nil {
@@ -135,7 +141,7 @@ func (s *Service) Delete(documentID uint) error {
 		}
 
 		// delete record in DB
-		if err := tx.Delete(&models.Document{}, documentID).Error; err != nil {
+		if err := txRepo.Delete(documentID); err != nil {
 			return err
 		}
 
@@ -163,6 +169,7 @@ func (s *Service) ListFiles(filter ResourceFilterDTO) (map[string]interface{}, e
 	totalPages := int(math.Ceil(float64(total) / float64(filter.PageSize)))
 
 	// Trả về map để dễ dàng đóng gói thành JSON ở handler
+	// TODO: Change to use dto for type-safe
 	return map[string]interface{}{
 		"items":        files, // Danh sách tài liệu của trang hiện tại
 		"total":        total, // Tổng số bản ghi thỏa điều kiện lọc
