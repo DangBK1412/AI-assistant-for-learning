@@ -10,13 +10,23 @@ interface Props {
 }
 
 const MarkdownRenderer: React.FC<Props> = ({ content }) => {
+  // Hàm xử lý chuỗi trước khi đưa vào bộ render
+  const formatContent = (text: string) => {
+    if (!text) return '';
+    return text
+      // Thay thế các ký tự xuống dòng giả từ JSON (nếu có)
+      .replace(/\\n/g, '\n')
+      // Đảm bảo khoảng cách chuẩn cho các khối $$ công thức $$
+      .replace(/\s?\$\$\s?/g, '\n$$\n');
+  };
+
   return (
-    <div className="prose prose-sm max-w-none break-words text-inherit overflow-x-auto">
+    <div className="prose prose-sm max-w-none break-words text-inherit overflow-x-auto overflow-y-hidden">
       <ReactMarkdown
         remarkPlugins={[remarkMath]}
         rehypePlugins={[rehypeKatex, rehypeRaw]}
       >
-        {content}
+        {formatContent(content)} 
       </ReactMarkdown>
     </div>
   );

@@ -1,10 +1,12 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Users,
   BookOpen,
   MessageSquare,
   Activity,
+  Settings,
 } from 'lucide-react';
+import AIConfigModal from '../components/AIConfigModal';
 
 /* =======================
    Types
@@ -22,6 +24,19 @@ type StatItem = {
 ======================= */
 
 const AdminDashboard: React.FC = () => {
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [aiConfig, setAiConfig] = useState({
+    detailLevel: 70,
+    promptFrequency: 40,
+    difficulty: 50
+  });
+
+  const handleSaveConfig = () => {
+    console.log("Saving to DB:", aiConfig);
+    // Giả lập thông báo
+    alert("Đã cập nhật cấu hình AI thành công!");
+    setIsModalOpen(false);
+  };
   const stats: StatItem[] = [
     {
       title: 'Học sinh',
@@ -51,9 +66,15 @@ const AdminDashboard: React.FC = () => {
 
   return (
     <div className="p-8">
-      <h2 className="text-2xl font-bold text-gray-800 mb-6">
-        Bảng điều khiển Quản trị
-      </h2>
+      <div className="flex justify-between items-center mb-6">
+        <h2 className="text-2xl font-bold text-gray-800">Bảng điều khiển Quản trị</h2>
+        <button
+          onClick={() => setIsModalOpen(true)}
+          className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg shadow-sm transition-all active:scale-95"
+        >
+          <Settings size={20} /> Cấu hình AI
+        </button>
+      </div>
 
       {/* Thống kê nhanh */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
@@ -124,6 +145,14 @@ const AdminDashboard: React.FC = () => {
           </tbody>
         </table>
       </div>
+      {/* Gọi Component Modal */}
+      <AIConfigModal
+        isOpen={isModalOpen}
+        onClose={() => setIsModalOpen(false)}
+        config={aiConfig}
+        setConfig={setAiConfig}
+        onSave={handleSaveConfig}
+      />
     </div>
   );
 };

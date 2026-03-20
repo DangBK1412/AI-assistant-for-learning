@@ -121,7 +121,6 @@ type MathRequest struct {
 // }
 
 func (h *Handler) SolveMock(c *gin.Context) {
-	// 1. Vẫn bind JSON để đảm bảo request gửi lên đúng cấu trúc
 	var req struct {
 		Message string `json:"message"`
 	}
@@ -130,10 +129,8 @@ func (h *Handler) SolveMock(c *gin.Context) {
 		return
 	}
 
-	// 2. Giả lập độ trễ của AI (ví dụ 1 giây)
 	time.Sleep(1 * time.Second)
 
-	// 3. Trả về dữ liệu Mock chuẩn format Latex
 	c.JSON(http.StatusOK, gin.H{
 		"detected_text": fmt.Sprintf("Câu hỏi của bạn: %s", req.Message),
 		"solution":      "Dựa trên yêu cầu, đây là lời giải cho phương trình bậc hai $ax^2 + bx + c = 0$.",
@@ -143,13 +140,16 @@ func (h *Handler) SolveMock(c *gin.Context) {
 				"content": "Giả sử ta có phương trình $x^2 - 5x + 6 = 0$. Các hệ số là $a=1, b=-5, c=6$.",
 			},
 			{
-				"title":   "Bước 2: Tính biệt thức Delta",
+				"title": "Bước 2: Tính biệt thức Delta",
+				// FIX: \Delta -> \\Delta
 				"content": "Công thức: $\\Delta = b^2 - 4ac$.",
 				"formula": "\\Delta = (-5)^2 - 4 \\cdot 1 \\cdot 6 = 1",
 			},
 			{
-				"title":   "Bước 3: Kết luận nghiệm",
+				"title": "Bước 3: Kết luận nghiệm",
+				// FIX: \Delta -> \\Delta
 				"content": "Vì $\\Delta > 0$, phương trình có hai nghiệm phân biệt.",
+				// FIX: \frac, \pm, \sqrt, \Delta đều cần thêm dấu \ phía trước
 				"formula": "x_{1,2} = \\frac{-b \\pm \\sqrt{\\Delta}}{2a} \\Rightarrow x_1=3, x_2=2",
 			},
 		},
@@ -224,7 +224,6 @@ func (h *Handler) CreateSession(c *gin.Context) {
 
 // POST /chat-sessions/upload-image
 func (h *Handler) UploadImage(c *gin.Context) {
-	// 1. Lấy file từ request
 	file, header, err := c.Request.FormFile("image")
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Không tìm thấy file ảnh"})
@@ -232,25 +231,28 @@ func (h *Handler) UploadImage(c *gin.Context) {
 	}
 	defer file.Close()
 
-	// 2. Tạo tên file duy nhất để tránh trùng lặp
 	filename := fmt.Sprintf("%d-%s", time.Now().Unix(), header.Filename)
 	savePath := filepath.Join("./uploads", filename)
 
-	// 3. Lưu file vào ổ đĩa (Server)
 	if err := c.SaveUploadedFile(header, savePath); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Không thể lưu file"})
 		return
 	}
 
-	// 4. Giả lập AI xử lý (Mock OCR & Math Solving)
-	// Thực tế chỗ này sẽ gọi Gemini API hoặc Tesseract
 	mockAIResponse := gin.H{
 		"image_url":     fmt.Sprintf("/uploads/%s", filename),
 		"detected_text": "Giải phương trình $x^2 - 5x + 6 = 0$",
 		"solution":      "Phương trình có hai nghiệm: $x_1 = 2, x_2 = 3$",
 		"steps": []gin.H{
-			{"title": "Phân tích", "content": "Ta có $a=1, b=-5, c=6$"},
-			{"title": "Tính Delta", "content": "$\\Delta = (-5)^2 - 4.1.6 = 1$"},
+			{
+				"title":   "Phân tích",
+				"content": "Ta có $a=1, b=-5, c=6$",
+			},
+			{
+				"title": "Tính Delta",
+				// FIX: \Delta -> \\Delta
+				"content": "$\\Delta = (-5)^2 - 4 \\cdot 1 \\cdot 6 = 1$",
+			},
 		},
 	}
 
