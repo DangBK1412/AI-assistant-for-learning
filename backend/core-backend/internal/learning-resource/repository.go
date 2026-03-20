@@ -13,7 +13,8 @@ type ResourceRepository interface {
 	GetByID(documentID uint) (*models.Document, error)
 	Delete(documentID uint) error
 	GetFiles(filter ResourceFilterDTO) ([]models.KnowledgeBase, int64, error)
-	WithTransaction(fn func(txRepo *Repository) error) error
+	WithTransaction(fn func(txRepo ResourceRepository) error) error
+	NewWithDB(tx *gorm.DB) ResourceRepository
 }
 
 type Repository struct {
@@ -24,6 +25,10 @@ type Repository struct {
 }
 
 func NewRepository(db *gorm.DB) *Repository {
+	if db == nil {
+		panic("NewRepository: provided gorm.DB is nil. Check your DB initialization in main.go")
+	}
+
 	return &Repository{
 		db:               db,
 		Documents:        repository.NewBaseRepository[models.Document](db),
@@ -52,12 +57,19 @@ func (r *Repository) Delete(documentID uint) error {
 	return r.Documents.Delete(documentID)
 }
 
-// noted
-func (r *Repository) WithTransaction(fn func(txRepo *Repository) error) error {
-	return r.db.Transaction(func(tx *gorm.DB) error {
-		txRepo := &Repository{db: tx}
-		return fn(txRepo)
-	})
+func (r *Repository) NewWithDB(tx *gorm.DB) ResourceRepository {
+    return &Repository{
+        Documents:        r.Documents.NewWithDB(tx),
+        KnowledgeBases:   r.KnowledgeBases.NewWithDB(tx),
+        TeacherResources: r.TeacherResources.NewWithDB(tx),
+        db:               tx,
+    }
+}
+
+func (r *Repository) WithTransaction(fn func(txRepo ResourceRepository) error) error {
+    return r.db.Transaction(func(tx *gorm.DB) error {
+        return fn(NewRepository(tx)) // NewRepository returns *Repository which implements the interface
+    })
 }
 
 func FilterByGrade(grade int) func(db *gorm.DB) *gorm.DB {

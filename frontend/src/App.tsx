@@ -6,6 +6,7 @@ import Login from './pages/Login';
 import ChatInterface from './pages/ChatInterface';
 import AdminDashboard from './pages/AdminDashboard';
 import Lessons from './pages/Lessons';
+import 'katex/dist/katex.min.css';
 
 // --- Component bảo vệ Route ---
 const Protectedroute = () => {

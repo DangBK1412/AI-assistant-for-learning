@@ -13,7 +13,7 @@ services:
       timeout: 3s
       retries: 5
     ports:
-      - "5433:5432"
+      - "6543:5432" # open for testing with pgAdmin 4
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./database/sql/postgres/migrations:/docker-entrypoint-initdb.d
@@ -40,8 +40,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-    ports: 
-      - "8080:8080"
+    # ports: 
+    #   - "8080:8080"
     networks:
       - math-network
 

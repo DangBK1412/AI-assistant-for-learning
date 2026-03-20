@@ -18,6 +18,9 @@ import (
 func SetupRouter(container *app.AppContainer) *gin.Engine {
 	router := gin.Default()
 
+	router.RedirectTrailingSlash = false
+	router.RedirectFixedPath = false
+
 	// Note for cors allowance to be place at top to make it work correctly
 	router.Use(cors.New(cors.Config{
 		AllowOrigins:     []string{"http://localhost", "http://localhost:3000", "http://localhost:5173"},
@@ -72,12 +75,13 @@ func registerAuthRoutes(routeGroup *gin.RouterGroup, service auth.AuthService) {
 
 func registerChatRoutes(routeGroup *gin.RouterGroup, svc chat.ChatService) {
 	handler := chat.NewHandler(svc)
-	// register.POST("/solve", h.Solve)
 	// register.GET("/health", h.HealthCheck)
 	chat := routeGroup.Group("/chat-sessions")
 
 	chat.POST("", handler.CreateSession)
 	chat.POST("/:id", handler.SendMessage)
+	chat.POST("/upload-image", handler.UploadImage)
+	chat.POST("/solve", handler.SolveMock)
 }
 
 func registerAcademicRoutes(routeGroup *gin.RouterGroup, service academic.AcademicService) {
@@ -91,13 +95,13 @@ func registerAcademicRoutes(routeGroup *gin.RouterGroup, service academic.Academ
 
 func registerLearningResourceRoutes(routeGroup *gin.RouterGroup, service learningresource.ResourceService) {
 	handler := learningresource.NewHandler(service)
-	learningresource := routeGroup.Group("/learning-resources/files")
+	learningresource := routeGroup.Group("/learning-resources")
 
-	learningresource.GET("", handler.GetFiles)
-	learningresource.POST("/uploads", handler.Upload)
-	learningresource.GET("/:id/views", handler.View)
-	learningresource.GET("/:id/downloads", handler.Download)
-	learningresource.DELETE("/:id", handler.Delete)
+	learningresource.GET("/files", handler.GetFiles)
+	learningresource.POST("/files/uploads", handler.Upload)
+	learningresource.GET("/files/:id/views", handler.View)
+	learningresource.GET("/files/:id/downloads", handler.Download)
+	learningresource.DELETE("/files/:id", handler.Delete)
 }
 
 func registerReportRoutes(routeGroup *gin.RouterGroup, service report.ReportService) {

@@ -37,13 +37,12 @@ func (s *Service) Upload(dto UploadDocument, creatorRole string) error {
 	}
 
 	buffer := make([]byte, 512)
-	_, err := dto.File.Read(buffer)
-	if err != nil {
-		fmt.Println("error read file")
+	n, err := dto.File.Read(buffer)
+	if err != nil && err != io.EOF {
 		return err
 	}
+	mimeType := http.DetectContentType(buffer[:n])
 
-	mimeType := http.DetectContentType(buffer)
 	if _, err := dto.File.Seek(0, io.SeekStart); err != nil {
 		fmt.Println("error detect mimeType")
 		return err
@@ -68,7 +67,7 @@ func (s *Service) Upload(dto UploadDocument, creatorRole string) error {
 		return err
 	}
 
-	return s.repo.WithTransaction(func(txRepo *Repository) error {
+	return s.repo.WithTransaction(func(txRepo ResourceRepository) error {
 		doc := models.Document{
 			FileName:   dto.FileHeader.Filename,
 			FilePath:   path,
@@ -130,8 +129,7 @@ func (s *Service) Delete(documentID uint) error {
 		return err
 	}
 
-	return s.repo.WithTransaction(func(txRepo *Repository) error {
-
+	return s.repo.WithTransaction(func(txRepo ResourceRepository) error {
 		// delete file in storage
 		if err := s.storage.Delete(doc.FilePath); err != nil {
 			// if file not exist, ignore error and continue to delete record in DB

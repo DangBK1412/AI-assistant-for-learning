@@ -59,16 +59,51 @@ func (s *Service) GetTopicReport(topicID uint, classID uint) (*TopicReportRespon
 		mistakeStats = []MistakeStat{}
 	}
 
+	studentProgressList, err := s.GetStudentProgressList(&classID, &topicID)
+	if err != nil {
+		studentProgressList = []StudentShortInfo{}
+	}
+
 	return &TopicReportResponse{
 		TopicID:         topicID,
 		TopicName:       topicInfo.Name,
 		GradeLevel:      topicInfo.GradeLevel,
 		Summary:         *summary,
 		MistakeAnalysis: mistakeStats,
+		StudentProgress: studentProgressList,
 		UpdatedAt:       time.Now(),
 	}, nil
 }
 
 func (s *Service) SaveMistake(mistake *models.MistakeLog) error {
 	return s.repo.SaveMistake(mistake)
+}
+
+func (s *Service) GetStudentProgressList(classID *uint, topicID *uint) ([]StudentShortInfo, error) {
+	progressList, err := s.repo.GetStudentProgressList(classID, topicID)
+	if err != nil {
+		return nil, err
+	}
+
+	studentInfos := make([]StudentShortInfo, 0, len(progressList))
+
+	// 3. Mapping data and calculate mastery
+	for _, p := range progressList {
+		status := "Average"
+		if p.MasteryScore >= 80 {
+			status = "Excellent"
+		} else if p.MasteryScore < 50 {
+			status = "Struggling"
+		}
+
+		info := StudentShortInfo{
+			StudentID:    int(p.StudentID),
+			FullName:     p.Student.Fullname,
+			MasteryScore: p.MasteryScore,
+			Status:       status,
+		}
+		studentInfos = append(studentInfos, info)
+	}
+
+	return studentInfos, nil
 }
