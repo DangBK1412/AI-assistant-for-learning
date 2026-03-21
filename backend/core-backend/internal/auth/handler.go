@@ -55,7 +55,8 @@ func (h *Handler) BulkRegisterCSV(c *gin.Context) {
 
 	results, err := h.svc.ProcessBulkToCSV(file, uint(classID), role)
 	if err != nil {
-		c.JSON(500, gin.H{"error": "Error processing bulk registration: " + err.Error()})
+		// c.JSON(500, gin.H{"error": "Error processing bulk registration: " + err.Error()})
+		c.JSON(500, gin.H{"error": "Error processing bulk registration: "})
 		return
 	}
 
@@ -108,12 +109,12 @@ func (h *Handler) BulkRegisterExcel(c *gin.Context) {
 	}
 
 	fileName := "results.xlsx"
-    c.Header("Content-Description", "File Transfer")
-    c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%s", fileName))
-    c.Header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-    c.Header("Content-Transfer-Encoding", "binary")
-    c.Header("Content-Length", fmt.Sprintf("%d", buf.Len())) // Thêm dòng này
-    c.Header("Cache-Control", "no-cache")
+	c.Header("Content-Description", "File Transfer")
+	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%s", fileName))
+	c.Header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+	c.Header("Content-Transfer-Encoding", "binary")
+	c.Header("Content-Length", fmt.Sprintf("%d", buf.Len())) // Thêm dòng này
+	c.Header("Cache-Control", "no-cache")
 
 	c.Data(200, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buf.Bytes())
 }

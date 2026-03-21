@@ -6,6 +6,7 @@ import {
   type ReactNode,
 } from 'react';
 import { authService } from '../services/auth';
+import { academicService } from '../services/academic';
 
 /* =======================
     Types
@@ -14,6 +15,7 @@ type User = {
   id: number;
   name: string;
   role: 'student' | 'teacher' | 'admin' | string;
+  grade: number | null
 };
 
 type AuthContextType = {
@@ -36,6 +38,31 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
 
+  // Hàm bổ trợ để lấy dữ liệu User đầy đủ
+  const fetchFullUserData = async () => {
+    // 1. Lấy thông tin cơ bản (id, name, role)
+    const userData = await authService.getMe();
+    
+    // 2. Kiểm tra nếu là học sinh thì gọi thêm API lấy lớp
+    if (userData.role === 'student') {
+      try {
+        // Giả sử backend có endpoint trả về profile chi tiết của học sinh
+        // Nếu backend trả về grade ngay trong một service khác:
+        const studentProfile = await academicService.getStudentGrade(userData.id); 
+        
+        return {
+          ...userData,
+          grade: studentProfile.grade_level // Gộp thông tin lớp vào
+        };
+      } catch (err) {
+        console.error("Không thể lấy thông tin lớp học của học sinh");
+        return { ...userData, grade: null };
+      }
+    }
+    
+    return { ...userData, grade: null };
+  };
+
   // 1. Kiểm tra trạng thái đăng nhập khi khởi tạo App hoặc F5
   useEffect(() => {
     const initAuth = async () => {
@@ -48,7 +75,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
       }
 
       try {
-        const userData = await authService.getMe();
+        const userData = await fetchFullUserData();
         setUser(userData);
       } catch (err) {
         // console.error("Xác thực thất bại hoặc Token hết hạn");
@@ -69,7 +96,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
       await authService.login({ username, password });
 
       // Lấy thông tin User sau khi có token
-      const userData = await authService.getMe();
+      const userData = await fetchFullUserData();
 
       localStorage.setItem('math_asst_logged_in', 'true');
       setUser(userData);

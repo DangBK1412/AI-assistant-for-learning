@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { ChevronRight, Folder, FileText, Loader2, Plus, X, UploadCloud, FileCheck } from 'lucide-react';
+import { ChevronRight, Folder, Loader2, Plus, X, UploadCloud } from 'lucide-react';
 import { learningResourceService, type UploadDocumentRequest } from '../services/learning-rsc';
 import { useAuth } from '../context/AuthContext';
-import FileOverlay from '../components/FileOverlay';
+import FileOverlay from '../components/Lesson/FileOverlay';
+import { getFileIcon } from '../components/Lesson/FileIcon';
 
 /* =======================
     Types
@@ -10,22 +11,34 @@ import FileOverlay from '../components/FileOverlay';
 type Grade = 6 | 7 | 8 | 9 | number;
 
 export interface Lesson {
-  id: number;           
-  title: string;        
-  file_name: string;    
-  grade_level: number; 
-  subject: string;
+  id: number;
+  title: string;
+  grade_level: number;
+  content_text: string;
+  subject_category: string;
+  document_id: number;
+  // File name nằm trong object document
+  document: {
+    id: number;
+    file_name: string;
+    file_path: string;
+    file_size: number;
+    mime_type: string;
+  };
 }
 
 const Lessons: React.FC = () => {
   const { user } = useAuth();
+  const isStudent = user?.role === 'student';
   const canUpload = user?.role === 'admin' || user?.role === 'teacher';
 
   // --- States ---
   const [viewingFile, setViewingFile] = useState<{ url: string; title: string } | null>(null);
   const [loadingFileId, setLoadingFileId] = useState<number | null>(null);
   
-  const [selectedGrade, setSelectedGrade] = useState<Grade>(6);
+  const initialGrade = isStudent && user?.grade ? user.grade : 6;
+  const [selectedGrade, setSelectedGrade] = useState<Grade>(initialGrade);
+
   const [lessons, setLessons] = useState<Lesson[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
   const [pagination, setPagination] = useState({ page: 1, totalPages: 1 });
@@ -83,7 +96,7 @@ const Lessons: React.FC = () => {
       setUploadForm(prev => ({ 
         ...prev, 
         file: file, 
-        title: file.name.split('.').slice(0, -1).join('.') // Lấy tên file bỏ đuôi làm title mặc định
+        title: file.name.split('.').slice(0, -1).join('.') 
       }));
     }
   };
@@ -117,7 +130,6 @@ const Lessons: React.FC = () => {
   // --- Logic Xem File ---
   const handleViewDetail = async (id: number, title: string) => {
     if (!id) {
-      console.error("Lỗi: ID file không tồn tại!", { id, title });
       alert("Không tìm thấy mã định danh của tài liệu này.");
       return;
     }
@@ -157,50 +169,71 @@ const Lessons: React.FC = () => {
 
       <div className="flex gap-6 h-[calc(100vh-220px)]">
         {/* Sidebar */}
-        <div className="w-1/4 bg-white rounded-2xl shadow-sm border border-gray-100 p-5">
-          <h3 className="font-bold text-gray-500 uppercase text-xs tracking-wider mb-4 px-2">Phân loại khối lớp</h3>
-          <div className="space-y-1">
-            {grades.map((grade) => (
-              <button
-                key={grade}
-                onClick={() => setSelectedGrade(grade)}
-                className={`w-full text-left px-4 py-3.5 rounded-xl flex items-center justify-between transition-all ${
-                  selectedGrade === grade ? 'bg-indigo-50 text-indigo-700 shadow-sm' : 'text-gray-600 hover:bg-gray-50'
-                }`}
-              >
-                <span className="flex items-center gap-3 font-medium">
-                  <Folder size={20} className={selectedGrade === grade ? 'text-indigo-500' : 'text-gray-400'} />
-                  Khối lớp {grade}
-                </span>
-                {selectedGrade === grade && <ChevronRight size={18} />}
-              </button>
-            ))}
+        {!isStudent && (
+          <div className="w-1/4 bg-white rounded-2xl shadow-sm border border-gray-100 p-5">
+            <h3 className="font-bold text-gray-500 uppercase text-xs tracking-wider mb-4 px-2">Phân loại khối lớp</h3>
+            <div className="space-y-1">
+              {grades.map((grade) => (
+                <button
+                  key={grade}
+                  onClick={() => setSelectedGrade(grade)}
+                  className={`w-full text-left px-4 py-3.5 rounded-xl flex items-center justify-between transition-all ${
+                    selectedGrade === grade ? 'bg-indigo-50 text-indigo-700 shadow-sm' : 'text-gray-600 hover:bg-gray-50'
+                  }`}
+                >
+                  <span className="flex items-center gap-3 font-medium">
+                    <Folder size={20} className={selectedGrade === grade ? 'text-indigo-500' : 'text-gray-400'} />
+                    Khối lớp {grade}
+                  </span>
+                  {selectedGrade === grade && <ChevronRight size={18} />}
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Main List */}
         <div className="flex-1 bg-white rounded-2xl shadow-sm border border-gray-100 p-6 flex flex-col overflow-hidden">
-          {/* ... Phần render danh sách bài học (giữ nguyên như cũ) ... */}
           <div className="flex justify-between items-center mb-6 border-b border-gray-50 pb-4">
             <h3 className="text-xl font-bold text-gray-800">Khối {selectedGrade}</h3>
             {loading && <Loader2 className="animate-spin text-indigo-500" size={20} />}
           </div>
+
           <div className="flex-1 overflow-y-auto pr-2 custom-scrollbar">
-            {lessons.map((lesson) => (
-              <div key={lesson.id} className="p-4 border border-gray-100 rounded-xl mb-3 flex justify-between items-center bg-gray-50/50">
-                <div className="flex items-center gap-4">
-                  <FileText className="text-indigo-500" />
-                  <span className="font-bold text-gray-800">{lesson.title}</span>
-                </div>
-                <button
-                  onClick={() => handleViewDetail(lesson.id, lesson.title)}
-                  disabled={loadingFileId === lesson.id}
-                  className="text-xs font-bold text-indigo-600 border border-indigo-100 bg-white px-4 py-1.5 rounded-lg hover:bg-indigo-600 hover:text-white transition-all disabled:opacity-50"
-                >
-                  {loadingFileId === lesson.id ? <Loader2 size={14} className="animate-spin" /> : 'Xem chi tiết'}
-                </button>
-              </div>
-            ))}
+            {lessons.length > 0 ? (
+              lessons.map((lesson) => {
+                // 1. Truy cập an toàn vào document.file_name
+                const fileName = lesson.document?.file_name || "Unknown File";
+                
+                // 2. Gọi hàm helper với tên file đã lấy được
+                const fileInfo = getFileIcon(fileName);
+                
+                return (
+                  <div key={lesson.id} className="p-4 border border-gray-100 rounded-xl mb-3 flex justify-between items-center bg-white hover:bg-gray-50 transition-colors group">
+                    <div className="flex items-center gap-4">
+                      <div className={`p-2 rounded-lg ${fileInfo.bgColor} ${fileInfo.color}`}>
+                        {fileInfo.icon}
+                      </div>
+
+                      <div className="flex flex-col">
+                        <span className="font-bold text-gray-800 group-hover:text-indigo-600 transition-colors">{lesson.title}</span>
+                        <span className="text-[10px] text-gray-400 uppercase font-bold tracking-tight">{fileInfo.label}</span>
+                      </div>
+
+                    </div>
+                    <button
+                      onClick={() => handleViewDetail(lesson.document.id, lesson.title)}
+                      disabled={loadingFileId === lesson.id}
+                      className="text-xs font-bold text-indigo-600 border border-indigo-100 bg-white px-4 py-1.5 rounded-lg hover:bg-indigo-600 hover:text-white transition-all disabled:opacity-50"
+                    >
+                      {loadingFileId === lesson.id ? <Loader2 size={14} className="animate-spin" /> : 'Xem chi tiết'}
+                    </button>
+                  </div>
+                );
+              })
+            ) : !loading && (
+              <div className="text-center py-20 text-gray-400 italic">Chưa có tài liệu nào ở khối này.</div>
+            )}
           </div>
           
           {/* Pagination */}
@@ -210,17 +243,13 @@ const Lessons: React.FC = () => {
                   disabled={pagination.page === 1}
                   onClick={() => fetchLessons(selectedGrade, pagination.page - 1)}
                   className="px-4 py-2 text-sm border rounded-lg disabled:opacity-40"
-                >
-                  Trước
-                </button>
+                > Trước </button>
                 <span className="flex items-center px-4 text-sm font-semibold">{pagination.page} / {pagination.totalPages}</span>
                 <button 
                   disabled={pagination.page === pagination.totalPages}
                   onClick={() => fetchLessons(selectedGrade, pagination.page + 1)}
                   className="px-4 py-2 text-sm border rounded-lg disabled:opacity-40"
-                >
-                  Sau
-                </button>
+                > Sau </button>
              </div>
           )}
         </div>
@@ -237,13 +266,12 @@ const Lessons: React.FC = () => {
             </div>
             
             <form onSubmit={handleSubmitUpload} className="p-6 space-y-4">
-              {/* Dropzone area */}
               <div className="relative group">
                 <input 
                   type="file" 
                   id="file-upload"
                   className="hidden" 
-                  accept=".doc,.docx,.pdf"
+                  accept=".doc,.docx,.pdf,.xls,.xlsx"
                   onChange={handleFileSelect}
                 />
                 <label 
@@ -254,19 +282,20 @@ const Lessons: React.FC = () => {
                 >
                   {uploadForm.file ? (
                     <>
-                      <FileCheck className="text-green-500 mb-2" size={32} />
-                      <span className="text-sm font-medium text-green-700 line-clamp-1">{uploadForm.file.name}</span>
+                      <div className={getFileIcon(uploadForm.file.name).color}>
+                        {getFileIcon(uploadForm.file.name).icon}
+                      </div>
+                      <span className="text-sm font-medium text-gray-700 mt-2 line-clamp-1">{uploadForm.file.name}</span>
                     </>
                   ) : (
                     <>
                       <UploadCloud className="text-gray-400 group-hover:text-indigo-500 mb-2" size={32} />
-                      <span className="text-sm text-gray-500">Nhấn để chọn file (.doc, .docx, .pdf)</span>
+                      <span className="text-sm text-gray-500">Nhấn để chọn file (.doc, .pdf, .xls)</span>
                     </>
                   )}
                 </label>
               </div>
 
-              {/* Title Input */}
               <div>
                 <label className="block text-xs font-bold text-gray-500 uppercase mb-1 ml-1">Tiêu đề hiển thị</label>
                 <input 
@@ -274,12 +303,11 @@ const Lessons: React.FC = () => {
                   required
                   value={uploadForm.title}
                   onChange={(e) => setUploadForm(prev => ({ ...prev, title: e.target.value }))}
-                  placeholder="Ví dụ: Bài giảng số 1 - Đạo hàm"
-                  className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:bg-white outline-none transition-all"
+                  placeholder="Ví dụ: Bài giảng số 1"
+                  className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl outline-none"
                 />
               </div>
 
-              {/* Grade Selection */}
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-bold text-gray-500 uppercase mb-1 ml-1">Khối lớp</label>
@@ -305,7 +333,7 @@ const Lessons: React.FC = () => {
               <button
                 type="submit"
                 disabled={uploading || !uploadForm.file}
-                className="w-full bg-indigo-600 text-white py-3 rounded-xl font-bold hover:bg-indigo-700 transition-all shadow-lg shadow-indigo-100 disabled:opacity-50 flex items-center justify-center gap-2"
+                className="w-full bg-indigo-600 text-white py-3 rounded-xl font-bold hover:bg-indigo-700 transition-all disabled:opacity-50 flex items-center justify-center gap-2"
               >
                 {uploading ? <Loader2 className="animate-spin" size={20}/> : <Plus size={20}/>}
                 {uploading ? 'Đang tải lên...' : 'Xác nhận tải lên'}
@@ -315,7 +343,6 @@ const Lessons: React.FC = () => {
         </div>
       )}
 
-      {/* File Overlay Viewer */}
       {viewingFile && (
         <FileOverlay url={viewingFile.url} title={viewingFile.title} onClose={closeViewer} />
       )}

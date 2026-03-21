@@ -1,6 +1,7 @@
 package academic
 
 import (
+	"net/http"
 	"strconv"
 
 	"github.com/DangBK1412/backend/core-backend/internal/models"
@@ -19,47 +20,73 @@ func NewHandler(svc AcademicService) *Handler {
 func (h *Handler) GetClassroomByID(c *gin.Context) {
 	val, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
-		c.JSON(400, gin.H{"error": "Invalid classroom ID"})
+		c.Error(err).SetMeta("Invalid classroom id")
+		c.AbortWithStatus(http.StatusBadRequest)
 		return
 	}
 
-	classroomID := uint(val)
-
-	classroom, err := h.svc.GetClassroomByID(uint(classroomID))
+	classroom, err := h.svc.GetClassroomByID(uint(val))
 	if err != nil {
-		c.JSON(404, gin.H{"error": "Classroom not found"})
+		c.Error(err)
+		c.AbortWithStatus(http.StatusNotFound)
 		return
 	}
-	c.JSON(200, classroom)
+	c.JSON(http.StatusOK, classroom)
 }
 
 // POST /academic/classrooms
 func (h *Handler) CreateClassroom(c *gin.Context) {
 	var classroom models.Class
 	if err := c.ShouldBindJSON(&classroom); err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
+		c.Error(err)
+		c.AbortWithStatus(http.StatusBadRequest)
 		return
 	}
 
-	err := h.svc.CreateClassroom(&classroom)
-	if err != nil {
-		c.JSON(500, gin.H{"error": "Failed to create classroom"})
+	if err := h.svc.CreateClassroom(&classroom); err != nil {
+		c.Error(err)
+		c.Abort() // Middleware sẽ tự bắt lỗi này và trả về 500
 		return
 	}
-	c.JSON(201, gin.H{"success": "Classroom Created"})
+	c.JSON(http.StatusCreated, gin.H{"success": "Classroom Created"})
 }
 
 // POST /academic/semesters
 func (h *Handler) CreateSemester(c *gin.Context) {
 	var semester models.Semester
 	if err := c.ShouldBindJSON(&semester); err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
+		c.Error(err)
+		c.AbortWithStatus(http.StatusBadRequest)
 		return
 	}
-	err := h.svc.CreateSemester(&semester)
+
+	if err := h.svc.CreateSemester(&semester); err != nil {
+		c.Error(err)
+		c.Abort()
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"success": "Semester Created"})
+}
+
+// GET /academic/students/:id
+func (h *Handler) GetStudentGradeByStudentID(c *gin.Context) {
+	idStr := c.Param("id")
+	val, err := strconv.ParseUint(idStr, 10, 32)
 	if err != nil {
-		c.JSON(500, gin.H{"error": "Failed to create semester"})
+		c.Error(err)
+		c.AbortWithStatus(http.StatusBadRequest)
 		return
 	}
-	c.JSON(201, gin.H{"success": "Semester Created"})
+
+	grade, err := h.svc.GetStudentGradeByStudentID(uint(val))
+	if err != nil {
+		c.Error(err)
+		c.Abort()
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"student_id":  uint(val),
+		"grade_level": grade,
+	})
 }

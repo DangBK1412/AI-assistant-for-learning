@@ -16,6 +16,7 @@ type AcademicService interface {
 	AssignStudentToClass(studentID uint, classID uint) error
 	AssignStudentsToClassBulk(enrollments []models.ClassEnrollment) error
 	AssignStudentsToClassBulkWithTx(tx *gorm.DB, enrollments []models.ClassEnrollment) error
+	GetStudentGradeByStudentID(studentID uint) (uint, error)
 }
 
 type Service struct {
@@ -82,4 +83,8 @@ func (s *Service) AssignStudentsToClassBulk(enrollments []models.ClassEnrollment
 // transaction
 func (s *Service) AssignStudentsToClassBulkWithTx(tx *gorm.DB, enrollments []models.ClassEnrollment) error {
 	return s.repo.NewWithDB(tx).AssignStudentsToClassBulk(enrollments)
+}
+
+func (s *Service) GetStudentGradeByStudentID(studentID uint) (uint, error) {
+	return s.repo.GetStudentGradeByID(studentID)
 }

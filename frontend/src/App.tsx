@@ -7,6 +7,8 @@ import ChatInterface from './pages/ChatInterface';
 import AdminDashboard from './pages/AdminDashboard';
 import Lessons from './pages/Lessons';
 import 'katex/dist/katex.min.css';
+import AdminFeedback from './pages/AdminFeedback';
+import StudentManagement from './pages/StudentManagement';
 
 // --- Component bảo vệ Route ---
 const Protectedroute = () => {
@@ -16,7 +18,7 @@ const Protectedroute = () => {
     return <div className="h-screen w-screen flex items-center justify-center">Loading...</div>;
   }
 
-  // Nếu có user thì cho phép render các route con (Outlet), ngược lại đá về login
+  // go to login page ì not login
   return user ? <Outlet /> : <Navigate to="/login" replace />;
 };
 
@@ -28,17 +30,19 @@ const App: React.FC = () => {
           {/* Public Route */}
           <Route path="/login" element={<Login />} />
 
-          {/* Các route cần đăng nhập được bọc trong PrivateRoute */}
+          {/* Private route require login */}
           <Route element={<Protectedroute />}>
             <Route path="/" element={<Layout />}>
               <Route index element={<Navigate to="/chat" replace />} />
               <Route path="chat" element={<ChatInterface />} />
               <Route path="lessons" element={<Lessons />} />
               <Route path="admin" element={<AdminDashboard />} />
+              <Route path="admin/feedback" element={<AdminFeedback />} />
+              <Route path="class" element={<StudentManagement />} />
             </Route>
           </Route>
 
-          {/* Xử lý các đường dẫn không tồn tại (404) */}
+          {/* not found url */}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </AuthProvider>

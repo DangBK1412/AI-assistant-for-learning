@@ -7,6 +7,8 @@ import {
   LogOut,
   LayoutDashboard,
   User as UserIcon,
+  MessageSquareQuote,
+  GraduationCap,
 } from 'lucide-react';
 
 /* =======================
@@ -58,6 +60,18 @@ const Layout: React.FC = () => {
       path: '/admin',
       icon: <LayoutDashboard size={20} />,
       roles: ['teacher', 'admin'],
+    },
+    {
+      name: 'Feedback',
+      path: '/admin/feedback',
+      icon: <MessageSquareQuote size={20} />,
+      roles: ['admin'],
+    },
+    {
+      name: 'Lớp học',
+      path: '/class',
+      icon: <GraduationCap size={20} />,
+      roles: ['admin', 'teacher'],
     },
   ];
 

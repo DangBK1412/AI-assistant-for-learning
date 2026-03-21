@@ -17,9 +17,10 @@ type AcademicRepository interface {
 	GetSemesterByID(semesterID uint) (*models.Semester, error)
 	AssignStudentToClass(studentID uint, classID uint) error
 	AssignStudentsToClassBulk(enrollments []models.ClassEnrollment) error
+	GetStudentGradeByID(studentID uint) (uint, error)
 
 	// WithTransaction(fn func(tx *gorm.DB) error) error
-    NewWithDB(tx *gorm.DB) *Repository 
+	NewWithDB(tx *gorm.DB) *Repository
 }
 
 type Repository struct {
@@ -39,12 +40,12 @@ func NewRepository(tx *gorm.DB) *Repository {
 }
 
 func (r *Repository) NewWithDB(tx *gorm.DB) *Repository {
-    return &Repository{
-        db:         tx,
-        Classes:    r.Classes.NewWithDB(tx),
-        Enrollment: r.Enrollment.NewWithDB(tx),
-        Semesters:  r.Semesters.NewWithDB(tx),
-    }
+	return &Repository{
+		db:         tx,
+		Classes:    r.Classes.NewWithDB(tx),
+		Enrollment: r.Enrollment.NewWithDB(tx),
+		Semesters:  r.Semesters.NewWithDB(tx),
+	}
 }
 
 func (r *Repository) CreateClassroom(classroom *models.Class) error {
@@ -98,4 +99,27 @@ func (r *Repository) AssignStudentToClass(studentID uint, classID uint) error {
 
 func (r *Repository) AssignStudentsToClassBulk(enrollments []models.ClassEnrollment) error {
 	return r.db.Clauses(clause.OnConflict{DoNothing: true}).Create(&enrollments).Error
+}
+
+func (r *Repository) GetStudentGradeByID(studentID uint) (uint, error) {
+	var gradeLevel uint
+
+	// Truy vấn: Join ClassEnrollment với Class và Semester
+	// Lấy GradeLevel từ bảng Class nơi mà học sinh đó đang theo học
+	// và Học kỳ đó phải đang Active.
+	err := r.db.Table("class_enrollments").
+		Select("classes.grade_level").
+		Joins("JOIN classes ON classes.id = class_enrollments.class_id").
+		Joins("JOIN semesters ON semesters.id = classes.semester_id").
+		Where("class_enrollments.student_id = ?", studentID).
+		Where("semesters.is_active = ?", true).
+		Order("class_enrollments.enrolled_at DESC"). // Lấy bản ghi mới nhất nếu có nhiều
+		Limit(1).
+		Scan(&gradeLevel).Error
+
+	if err != nil {
+		return 0, err
+	}
+
+	return gradeLevel, nil
 }

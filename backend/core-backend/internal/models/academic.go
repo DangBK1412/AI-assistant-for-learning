@@ -18,7 +18,7 @@ type Semester struct {
 type Class struct {
 	ID         uint   `gorm:"primaryKey"`
 	ClassName  string `gorm:"type:varchar(50);not null"`
-	GradeLevel int    `gorm:"column:grade_level"`
+	GradeLevel uint    `gorm:"column:grade_level"`
 
 	TeacherID *uint `gorm:"column:teacher_id;index"`
 	Teacher   *User `gorm:"foreignKey:TeacherID;constraint:OnDelete:SET NULL"`

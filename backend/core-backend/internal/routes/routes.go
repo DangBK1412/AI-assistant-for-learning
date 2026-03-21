@@ -31,6 +31,7 @@ func SetupRouter(container *app.AppContainer) *gin.Engine {
 		MaxAge:           12 * time.Hour,
 	}))
 
+	router.Use(middleware.ErrorHandler())        // log error
 	router.Use(middleware.RateLimitMiddleware()) // limit to 100 requests per minute per IP
 
 	// group api (versioning)
@@ -91,6 +92,7 @@ func registerAcademicRoutes(routeGroup *gin.RouterGroup, service academic.Academ
 	academic.GET("/classrooms/:id", handler.GetClassroomByID)
 	academic.POST("/classrooms", handler.CreateClassroom)
 	academic.POST("/semesters", handler.CreateSemester)
+	academic.GET("/students/:id", handler.GetStudentGradeByStudentID)
 }
 
 func registerLearningResourceRoutes(routeGroup *gin.RouterGroup, service learningresource.ResourceService) {
