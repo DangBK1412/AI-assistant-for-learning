@@ -28,6 +28,7 @@ services:
     restart: unless-stopped
     volumes:
       - uploads_data:/app/uploads
+      - ./backend/core-backend/configs/models-AI/qwen2.5-3b/tokenizer.json:/app/tokenizer.json:ro
     environment:
       - DB_HOST=postgres
       - DB_PORT=${DB_PORT}
@@ -37,11 +38,11 @@ services:
       - DB_SSLMODE=${DB_SSLMODE}
       - AI_SERVICE_URL=${AI_SERVICE_URL}
       - AI_INTERNAL_SERVICE_KEY=${AI_INTERNAL_SERVICE_KEY}
+      - TOKENIZER_PATH=/app/tokenizer.json
+      - UPLOAD_DIR=/app/uploads # local storage - comment this if change to other storage
     depends_on:
       postgres:
         condition: service_healthy
-    # ports: 
-    #   - "8080:8080"
     networks:
       - math-network
 
@@ -75,7 +76,6 @@ services:
       - "80:80"
     volumes:
       - ./nginx/conf.d:/etc/nginx/conf.d:ro
-      # Lấy file từ service frontend thông qua volume chung
       - frontend_dist:/usr/share/nginx/html:ro
     depends_on:
       - frontend
@@ -90,4 +90,4 @@ networks:
 volumes:
   pgdata:
   uploads_data:
-  frontend_dist: # Volume trung gian cho file React
+  frontend_dist:

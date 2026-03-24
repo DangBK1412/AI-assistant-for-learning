@@ -5,10 +5,9 @@ export interface UploadDocumentRequest {
     file: File;
     title: string;
     grade_level: number;
-    class_id?: number; // Dấu ? vì có thể Admin upload chung không cần class_id
+    class_id?: number; // optional
 }
 
-// types/learning-resource.ts
 export interface ResourceFilter {
     page: number;
     page_size: number;
@@ -24,47 +23,60 @@ export interface PagingResponse<T> {
 }
 
 export const learningResourceService = {
-    upload: async (data : UploadDocumentRequest) =>{
+    upload: async (data: UploadDocumentRequest) => {
         const formData = new FormData();
-        
-        // Đưa các dữ liệu vào FormData
+
         formData.append("file", data.file);
         formData.append("title", data.title);
         formData.append("grade_level", data.grade_level.toString());
-        
+
         if (data.class_id) {
             formData.append("class_id", data.class_id.toString());
         }
 
         const response = await api.post("/learning-resources/files/uploads", formData, {
             headers: {
-                // Axios sẽ tự động set 'Content-Type': 'multipart/form-data' 
-                // kèm theo boundary khi nhận thấy data là FormData
+                // axios auto do this
             },
-            // Tùy chọn: Theo dõi tiến trình upload (nếu file nặng)
+            // upload process (currently optional)
             onUploadProgress: (progressEvent) => {
                 const percentCompleted = Math.round((progressEvent.loaded * 100) / progressEvent.total!);
                 console.log(`Upload progress: ${percentCompleted}%`);
             }
         });
-        
+
         return response.data;
     },
 
     viewFileList: async (filter: ResourceFilter): Promise<PagingResponse<Lesson>> => {
         const response = await api.get<PagingResponse<Lesson>>("/learning-resources/files", {
-            params: filter 
+            params: filter
         });
         return response.data;
     },
 
-    viewFile: async (fileId: number): Promise<string> => {
+    viewFile: async (fileId: number): Promise<{ url: string; contentType: string }> => {
         const response = await api.get(`/learning-resources/files/${fileId}/views`, {
-            responseType: 'blob', // Accept binary data
+            responseType: 'blob',
         });
 
-        // Tạo một URL tạm thời trỏ đến vùng nhớ chứa file này
-        const blobUrl = URL.createObjectURL(response.data);
-        return blobUrl;
+        let contentType = (response.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+
+        const disposition = response.headers['content-disposition'] || '';
+        const fileNameMatch = disposition.match(/filename\*?=['"]?(?:UTF-8'')?([^"';]+)['"]?/i);
+        const fileName = fileNameMatch ? decodeURIComponent(fileNameMatch[1]) : '';
+        const ext = fileName.split('.').pop()?.toLowerCase();
+
+        if (contentType === 'application/zip' || contentType === 'application/x-zip-compressed') {
+            if (ext === 'docx') contentType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+            else if (ext === 'doc') contentType = 'application/msword';
+            else if (ext === 'xlsx') contentType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+        }
+
+        const blob = new Blob([response.data], { type: contentType });
+        return {
+            url: URL.createObjectURL(blob),
+            contentType
+        };
     }
 }

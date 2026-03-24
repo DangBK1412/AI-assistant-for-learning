@@ -1,6 +1,7 @@
 package learningresource
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -19,6 +20,10 @@ type ResourceService interface {
 	Delete(documentID uint) error
 }
 
+type DocumentConverter interface {
+	ConvertToPDF(fileReader io.Reader, filename string) (pdfReader io.Reader, newFilename string, err error)
+}
+
 type Service struct {
 	storage storage.Storage
 	repo    ResourceRepository
@@ -32,42 +37,53 @@ func (s *Service) Upload(dto UploadDocument, creatorRole string) error {
 	if creatorRole != "admin" && creatorRole != "teacher" {
 		return errors.New("permission denied")
 	}
+
 	if dto.FileHeader.Size > 10<<20 {
 		return errors.New("file too large (max 10MB)")
 	}
 
+	// --- Read buffer để detect MIME ---
 	buffer := make([]byte, 512)
 	n, err := dto.File.Read(buffer)
 	if err != nil && err != io.EOF {
 		return err
 	}
+
 	mimeType := http.DetectContentType(buffer[:n])
 
-	if _, err := dto.File.Seek(0, io.SeekStart); err != nil {
-		fmt.Println("error detect mimeType")
-		return err
+	// --- Rebuild lại reader (KHÔNG dùng Seek) ---
+	fileReader := io.NopCloser(io.MultiReader(
+		bytes.NewReader(buffer[:n]),
+		dto.File,
+	))
+
+	// --- Whitelist MIME ---
+	allowedMime := map[string]bool{
+		"application/pdf": true,
+
+		// .doc
+		"application/msword": true,
+
+		// .docx
+		"application/vnd.openxmlformats-officedocument.wordprocessingml.document": true,
+
+		"application/zip": true,
 	}
 
-	// check Whitelist: pdf, doc, docx
-	allowedMime := map[string]bool{
-		"application/pdf":    true,
-		"application/msword": true, // .doc
-		"application/vnd.openxmlformats-officedocument.wordprocessingml.document": true,
-		"application/zip":          true,
-		"application/octet-stream": true,
-	}
 	if !allowedMime[mimeType] {
 		return errors.New("Accept only PDF, DOC, DOCX")
 	}
 
-	//save to disk
-	path, err := s.storage.Save(dto.File, dto.FileHeader.Filename)
+	// --- Save file ---
+	path, err := s.storage.Save(fileReader, dto.FileHeader.Filename)
 	if err != nil {
 		fmt.Println("error save to storage")
 		return err
 	}
 
+	// --- Save DB ---
 	return s.repo.WithTransaction(func(txRepo ResourceRepository) error {
+
 		doc := models.Document{
 			FileName:   dto.FileHeader.Filename,
 			FilePath:   path,
@@ -77,21 +93,21 @@ func (s *Service) Upload(dto UploadDocument, creatorRole string) error {
 		}
 
 		if err := txRepo.CreateDocument(&doc); err != nil {
-			fmt.Println("error create Document")
 			return err
 		}
 
-		// save on which table base on role
+		// --- Admin ---
 		if dto.Role == "admin" {
 			kb := &models.KnowledgeBase{
 				Title:      dto.Title,
 				GradeLevel: dto.GradeLevel,
-				DocumentID: doc.ID, // Lấy ID vừa tạo ở trên
+				DocumentID: doc.ID,
 				AdminID:    dto.UserID,
 			}
 			return txRepo.CreateKnowledgeBase(kb)
 		}
 
+		// --- Teacher ---
 		if dto.Role == "teacher" {
 			tr := &models.TeacherResource{
 				TeacherID:  dto.UserID,
@@ -103,7 +119,7 @@ func (s *Service) Upload(dto UploadDocument, creatorRole string) error {
 			return txRepo.CreateTeacherResource(tr)
 		}
 
-		return errors.New("Unknown Role saving.")
+		return errors.New("unknown role")
 	})
 }
 

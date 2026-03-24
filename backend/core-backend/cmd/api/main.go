@@ -2,8 +2,9 @@ package main
 
 import (
 	"log"
+	"os"
 
-	"github.com/DangBK1412/backend/core-backend/config" // database migrations
+	"github.com/DangBK1412/backend/core-backend/configs"
 	"github.com/DangBK1412/backend/core-backend/internal/academic"
 	"github.com/DangBK1412/backend/core-backend/internal/app"
 	"github.com/DangBK1412/backend/core-backend/internal/auth"
@@ -20,11 +21,22 @@ import (
 
 func main() {
 	db := database.PostgresConnectDB()
-	cfg := config.Load()
+	cfg, err := configs.Load()
+	if err != nil {
+		log.Fatalf("Cant load config: %v", err)
+	}
+
+	// close tokenizer on app close
+	defer cfg.AI.Tokenizer.Close()
 
 	runMigration(db)
 
-	localStorage := storage.NewLocalStorage("./uploads")
+	uploadDir := os.Getenv("UPLOAD_DIR")
+	if uploadDir == "" {
+		uploadDir = "./uploads"
+	}
+
+	localStorage := storage.NewLocalStorage(uploadDir)
 
 	// init repo
 	authRepo := auth.NewRepository(db)
@@ -38,7 +50,7 @@ func main() {
 	authService := auth.NewService(authRepo, academicService)
 	learningResourceService := learningresource.NewService(localStorage, learningResourceRepo)
 	reportService := report.NewService(reportRepo)
-	chatService := chat.NewService(chatRepo, reportService, cfg.AiServiceURL)
+	chatService := chat.NewService(chatRepo, reportService, cfg.AiServiceURL, cfg.AI, localStorage)
 
 	// init app container
 	app := &app.AppContainer{

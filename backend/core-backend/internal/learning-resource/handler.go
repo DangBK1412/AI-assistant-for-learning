@@ -1,12 +1,14 @@
 package learningresource
 
 import (
+	"bytes"
 	"fmt"
 	"io"
-	"mime"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 )
@@ -83,25 +85,54 @@ func (h *Handler) Upload(c *gin.Context) {
 
 // GET /learning-resources/files/:id/views
 func (h *Handler) View(c *gin.Context) {
-
 	idParam := c.Param("id")
 	id, _ := strconv.Atoi(idParam)
 
 	reader, doc, err := h.service.Read(uint(id))
 	if err != nil {
-		c.JSON(404, gin.H{"error": "file not found"})
+		c.JSON(404, gin.H{"error": "Tài liệu không tồn tại"})
 		return
 	}
 	defer reader.Close()
 
-	// detect content type theo file extension
-	contentType := mime.TypeByExtension(filepath.Ext(doc.FileName))
-	if contentType == "" {
-		contentType = "application/octet-stream"
+	// --- detect mime type ---
+	ext := strings.ToLower(filepath.Ext(doc.FileName))
+	contentType := ""
+
+	// Ép kiểu dựa trên đuôi file để tránh Go nhận diện nhầm Office thành ZIP
+	switch ext {
+	case ".pdf":
+		contentType = "application/pdf"
+	case ".docx":
+		contentType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+	case ".doc":
+		contentType = "application/msword"
+	case ".xlsx":
+		contentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+	case ".xls":
+		contentType = "application/vnd.ms-excel"
+	case ".pptx":
+		contentType = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+	case ".png":
+		contentType = "image/png"
+	case ".jpg", ".jpeg":
+		contentType = "image/jpeg"
+	default:
+		// fallback
+		buffer := make([]byte, 512)
+		n, _ := reader.Read(buffer)
+		contentType = http.DetectContentType(buffer[:n])
+		reader = io.NopCloser(io.MultiReader(bytes.NewReader(buffer[:n]), reader))
 	}
 
+	// handle vietnamese language
+	encodedFileName := url.PathEscape(doc.FileName)
+	disposition := fmt.Sprintf("inline; filename=\"%s\"; filename*=UTF-8''%s", doc.FileName, encodedFileName)
+
 	c.Header("Content-Type", contentType)
-	c.Header("Content-Disposition", "inline; filename="+doc.FileName)
+	c.Header("Content-Disposition", disposition)
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Cache-Control", "private, max-age=3600")
 
 	io.Copy(c.Writer, reader)
 }
@@ -123,10 +154,20 @@ func (h *Handler) Download(c *gin.Context) {
 	}
 	defer reader.Close()
 
-	contentType := mime.TypeByExtension(filepath.Ext(doc.FileName))
-	if contentType == "" {
-		contentType = "application/octet-stream"
+	// Detect MIME từ nội dung
+	buffer := make([]byte, 512)
+	n, err := reader.Read(buffer)
+	if err != nil && err != io.EOF {
+		c.JSON(500, gin.H{"error": "cannot read file"})
+		return
 	}
+
+	contentType := http.DetectContentType(buffer[:n])
+
+	reader = io.NopCloser(io.MultiReader(
+		bytes.NewReader(buffer[:n]),
+		reader,
+	))
 
 	c.Header("Content-Type", contentType)
 	c.Header("Content-Disposition", "attachment; filename=\""+doc.FileName+"\"")

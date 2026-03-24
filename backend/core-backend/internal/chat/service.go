@@ -2,18 +2,24 @@ package chat
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 
+	"github.com/DangBK1412/backend/core-backend/configs"
 	"github.com/DangBK1412/backend/core-backend/internal/models"
 	"github.com/DangBK1412/backend/core-backend/internal/report"
+	"github.com/DangBK1412/backend/core-backend/internal/storage"
 	"gorm.io/datatypes"
 )
 
 type ChatService interface {
 	ProcessMessage(sessionID uint, studentID uint, classID uint, content string) (*models.Message, error)
 	CreateNewChatSession(studentID uint, classID uint, title string) (*models.ChatSession, error)
+	ProcessImageUpload(dto UploadImageDTO) (map[string]interface{}, error)
+	GetTokenCount(text string) int
 }
 
 type Service struct {
@@ -21,9 +27,13 @@ type Service struct {
 	reportService report.ReportService
 	AIServiceURL  string
 	HTTPClient    *http.Client
+	aiConfig      *configs.AIConfig
+	storage       storage.Storage
 }
 
-func NewService(repo ChatRepository, reportService report.ReportService, aiURL string) *Service {
+func NewService(
+	repo ChatRepository, reportService report.ReportService, aiURL string,
+	aiConfig *configs.AIConfig, storage storage.Storage) *Service {
 	return &Service{
 		repo:          repo,
 		reportService: reportService,
@@ -31,6 +41,8 @@ func NewService(repo ChatRepository, reportService report.ReportService, aiURL s
 		HTTPClient: &http.Client{
 			Timeout: time.Second * 30,
 		},
+		aiConfig: aiConfig,
+		storage:  storage,
 	}
 }
 
@@ -127,4 +139,56 @@ func (s *Service) CreateNewChatSession(studentID uint, classID uint, title strin
 
 	err := s.repo.CreateSession(session)
 	return session, err
+}
+
+func (s *Service) GetTokenCount(text string) int {
+	if s.aiConfig == nil || s.aiConfig.Tokenizer == nil {
+		return 0
+	}
+
+	ids, _ := s.aiConfig.EncodeText(text)
+	return len(ids)
+}
+
+func (s *Service) ProcessImageUpload(dto UploadImageDTO) (map[string]interface{}, error) {
+	if dto.FileHeader.Size > 8<<20 {
+		return nil, errors.New("file quá lớn (tối đa 8MB)")
+	}
+
+	// 2. Kiểm tra MimeType (Chỉ cho phép ảnh)
+	buffer := make([]byte, 512)
+	n, _ := dto.File.Read(buffer)
+	mimeType := http.DetectContentType(buffer[:n])
+
+	// Reset pointer để Storage có thể đọc lại từ đầu
+	dto.File.Seek(0, io.SeekStart)
+
+	allowedMime := map[string]bool{
+		"image/jpeg": true,
+		"image/png":  true,
+		"image/webp": true,
+	}
+	if !allowedMime[mimeType] {
+		return nil, errors.New("chỉ hỗ trợ định dạng ảnh (JPG, PNG, WEBP)")
+	}
+
+	// 3. Lưu vào Disk thông qua Storage Interface
+	// filename tạo theo prefix timestamp để tránh trùng
+	uniqueName := fmt.Sprintf("%d-%s", time.Now().Unix(), dto.FileHeader.Filename)
+	path, err := s.storage.Save(dto.File, uniqueName)
+	if err != nil {
+		return nil, fmt.Errorf("không thể lưu file: %v", err)
+	}
+
+	mockAI := map[string]interface{}{
+		"image_url":     path, // Storage sẽ trả về path như "/uploads/xxx.jpg"
+		"detected_text": "Giải phương trình $x^2 - 5x + 6 = 0$",
+		"solution":      "Phương trình có hai nghiệm: $x_1 = 2, x_2 = 3$",
+		"steps": []map[string]interface{}{
+			{"title": "Phân tích", "content": "Ta có $a=1, b=-5, c=6$"},
+			{"title": "Tính Delta", "content": "$\\Delta = (-5)^2 - 4 \\cdot 1 \\cdot 6 = 1$"},
+		},
+	}
+
+	return mockAI, nil
 }

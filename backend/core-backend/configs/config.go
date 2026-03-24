@@ -1,23 +1,38 @@
-package config
+package configs
 
 import (
 	"log"
 	"os"
+
+	"github.com/daulet/tokenizers"
+	// CGO library - require C compiler and CGO-ENABLED=1
 )
 
 type Config struct {
 	AiServiceURL string
 	InternalKey  string
 	Port         string
+	AI           *AIConfig
 }
 
-func Load() *Config {
+func Load() (*Config, error) {
+	tokenizerPath := getEnv("TOKENIZER_PATH", "./configs/models-AI/qwen2.5-3b/tokenizer.json")
+
+	tk, err := tokenizers.FromFile(tokenizerPath)
+	if err != nil {
+		log.Fatalf("KHÔNG THỂ NẠP TOKENIZER: %v", err) // Nếu lỗi ở đây, container sẽ sập ngay
+	}
+
 	cfg := &Config{
 		AiServiceURL: getEnv("AI_SERVICE_URL", "http://ai-service:8000"),
 		InternalKey:  mustGetEnv("AI_INTERNAL_SERVICE_KEY"),
 		Port:         getEnv("PORT", "8080"),
+		AI: &AIConfig{
+			Tokenizer: tk,
+			ModelPath: tokenizerPath,
+		},
 	}
-	return cfg
+	return cfg, nil
 }
 
 func getEnv(key, fallback string) string {

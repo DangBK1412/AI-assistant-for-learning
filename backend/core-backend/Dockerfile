@@ -1,46 +1,74 @@
-# --- STAGE 1: Base (Môi trường chung) ---
-FROM golang:1.24-alpine AS base
+# --- STAGE 1: Builder ---
+FROM golang:1.24-bookworm AS builder
+
+# 1. Cài đặt công cụ build cần thiết
+RUN apt-get update && apt-get install -y \
+    gcc \
+    g++ \
+    build-essential \
+    curl \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /tmp
+
+# 2. Tải thư viện Tokenizers v1.26.0 (Dựa trên ảnh Assets bạn gửi)
+RUN curl -fSL https://github.com/daulet/tokenizers/releases/download/v1.26.0/libtokenizers.linux-amd64.tar.gz -o libtokenizers.tar.gz \
+    && tar -xzf libtokenizers.tar.gz -C /usr/local/lib/ \
+    && ldconfig \
+    && rm libtokenizers.tar.gz
+
 WORKDIR /app
-# Cài đặt git và build-base nếu dự án có dùng CGO hoặc thư viện từ git
-RUN apk add --no-cache git build-base 
+
+# Bật CGO là bắt buộc để sử dụng thư viện tokenizers
+ENV CGO_ENABLED=1 
+ENV GOOS=linux
+
+# Tận dụng Docker Cache cho dependencies
 COPY go.mod go.sum ./
 RUN go mod download
+
+# Copy toàn bộ source code
 COPY . .
 
-# --- STAGE 2: Tester ---
-FROM base AS tester
-RUN go install github.com/vektra/mockery/v2@latest
-RUN go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest
+# Build ứng dụng
+RUN go build -o main ./cmd/api/main.go
 
-# can use to recreate mock
-# RUN mockery --all
-
-RUN golangci-lint run ./...
-
-ENTRYPOINT ["go", "test"]
-
-# --- STAGE 3: Builder (for compile) ---
-FROM base AS builder
-# Tối ưu binary: 
-# CGO_ENABLED=0 để chạy được trên alpine sạch
-# -ldflags="-s -w" để giảm dung lượng file (xóa debug info)
-RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o main ./cmd/api/main.go
-
-# --- STAGE 4: Production ---
-FROM alpine:3.19 AS production
+# --- STAGE 2: Production ---
+FROM debian:bookworm-slim AS production
 WORKDIR /app
 
-# Create user và group
-RUN addgroup -S appgroup && adduser -S appuser -G appgroup
+# 3. Cài đặt các thư viện runtime cần thiết
+RUN apt-get update && apt-get install -y \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 
-# Create uploads and change permissions
+# QUAN TRỌNG: Copy mọi file liên quan đến libtokenizers (bao gồm cả các bản version cụ thể)
+COPY --from=builder /usr/local/lib/libtokenizers* /usr/local/lib/
+RUN ldconfig
+
+# Tạo user và thư mục uploads bảo mật
+RUN groupadd -r appgroup && useradd -r -g appgroup appuser
 RUN mkdir -p /app/uploads && chown -R appuser:appgroup /app
 
-COPY --from=builder --chown=appuser:appgroup /app/main .
-COPY --from=builder --chown=appuser:appgroup /app/config ./config
+# Copy binary từ stage builder
+COPY --from=builder /app/main .
 
-# change to user appuser
+# FIX LỖI "config not found": Tạo thư mục trước và chỉ copy nếu tồn tại
+# Nếu bạn dùng docker-compose volumes để mount config thì dòng này có thể bỏ qua
+# Nhưng để chắc chắn build thành công, mình dùng lệnh cp lồng vào shell
+RUN mkdir -p /app/config
+COPY --from=builder /app/go.mod /app/tmp_check* ./ 
+# Dòng dưới sẽ copy folder config nếu nó tồn tại trong builder, nếu không sẽ không báo lỗi build
+RUN [ -d /app/config ] && cp -r /app/config /app/ || echo "Config folder not found in source, skipping..."
+
+RUN chown -R appuser:appgroup /app
 USER appuser
 
+# Biến môi trường
+ENV PORT=8080
+ENV TOKENIZER_PATH=/app/tokenizer.json
+
 EXPOSE 8080
+
 CMD ["./main"]

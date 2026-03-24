@@ -1,77 +1,106 @@
-import React from 'react';
+import React, { useEffect, useMemo, useCallback } from 'react';
 import { X, Download, FileWarning } from 'lucide-react';
 
 interface FileOverlayProps {
   url: string;
   title: string;
+  contentType?: string;
   onClose: () => void;
 }
 
-const FileOverlay: React.FC<FileOverlayProps> = ({ url, title, onClose }) => {
-  // check available extenstion
-  const isOfficeDoc = /\.(doc|docx|xls|xlsx)$/i.test(title);
+const FileOverlay: React.FC<FileOverlayProps> = ({ url, title, contentType, onClose }) => {
+
+  const fileType = useMemo(() => {
+    const type = contentType?.toLowerCase().trim() || '';
+
+    const isPDF = type.includes('pdf');
+
+    const isWord = type.includes('word') || type.includes('officedocument.wordprocessingml');
+    const isExcel = type.includes('sheet') || type.includes('ms-excel') || type.includes('officedocument.spreadsheetml');
+    const isPPT = type.includes('presentation') || type.includes('officedocument.presentationml');
+
+    const isOffice = isWord || isExcel || isPPT;
+
+    return {
+      isOffice,
+      isPDF,
+      ext: isWord ? '.docx' : isExcel ? '.xlsx' : isPPT ? '.pptx' : ''
+    };
+  }, [contentType]);
+
+  const handleDownload = useCallback(() => {
+    const link = document.createElement('a');
+    link.href = url; // Blob URL from URL.createObjectURL(blob)
+
+    const finalFileName = title.includes('.') ? title : `${title}${fileType.ext}`;
+    link.setAttribute('download', finalFileName);
+
+    document.body.appendChild(link);
+    link.click();
+
+    document.body.removeChild(link);
+  }, [url, title, fileType.ext]);
+
+  useEffect(() => {
+    if (fileType.isOffice) {
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = title.includes('.') ? title : `${title}${fileType.ext}`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      onClose();
+    }
+  }, [fileType.isOffice, url, title, fileType.ext, onClose]);
+
+  if (fileType.isOffice) return null;
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 md:p-10">
-      {/* Backdrop */}
-      <div 
-        className="absolute inset-0 bg-black/60 backdrop-blur-sm transition-opacity" 
-        onClick={onClose} 
-      />
-      
-      {/* Modal Content */}
-      <div className="relative bg-white w-full h-full max-w-6xl rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-in fade-in zoom-in duration-300">
-        
-        {/* Header */}
-        <div className="flex items-center justify-between p-4 border-b bg-white">
+    <div className="fixed inset-0 z-[1000] flex items-center justify-center p-4 md:p-10">
+      <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={onClose} />
+
+      <div className="relative bg-white w-full h-full rounded-2xl overflow-hidden flex flex-col shadow-2xl animate-in zoom-in-95 duration-300">
+
+        {/* Header Custom */}
+        <div className="p-4 border-b flex justify-between items-center bg-white z-[20] shadow-sm">
           <div className="flex flex-col">
-            <h3 className="font-bold text-gray-800 truncate max-w-[200px] md:max-w-md">
-              {title}
-            </h3>
-            <span className="text-xs text-gray-500">Chế độ xem tài liệu</span>
+            <span className="font-bold text-gray-800 truncate max-w-[200px] md:max-w-md">{title}</span>
+            <span className="text-[10px] text-indigo-500 font-bold uppercase tracking-widest">
+              {fileType.isPDF ? 'Chế độ xem tài liệu' : 'Tệp tin'}
+            </span>
           </div>
-          
           <div className="flex items-center gap-2">
-            <a 
-              href={url} 
-              download={title}
-              className="p-2 hover:bg-indigo-50 text-indigo-600 rounded-full transition-colors"
-              title="Tải xuống"
-            >
-              <Download size={20} />
-            </a>
-            <button 
-              onClick={onClose}
-              className="p-2 hover:bg-red-50 text-gray-500 hover:text-red-500 rounded-full transition-colors"
-            >
-              <X size={24} />
+            <button onClick={handleDownload} className="flex items-center gap-2 px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg text-xs font-bold transition-all">
+              <Download size={16} /> <span className="hidden sm:inline">Tải về</span>
+            </button>
+            <button onClick={onClose} className="p-2 hover:bg-red-50 hover:text-red-500 rounded-full text-gray-500 transition-all">
+              <X size={20} />
             </button>
           </div>
         </div>
 
-        {/* Body */}
-        <div className="flex-1 bg-gray-50 flex items-center justify-center">
-          {isOfficeDoc ? (
-            <div className="text-center p-8 bg-white rounded-xl shadow-sm border border-gray-200 max-w-sm">
-              <FileWarning size={48} className="mx-auto text-amber-500 mb-4" />
-              <h4 className="font-bold text-gray-800 mb-2">Không thể xem trực tiếp</h4>
-              <p className="text-sm text-gray-600 mb-6">
-                Định dạng file Word/Excel không hỗ trợ xem nhanh. Vui lòng tải về máy để xem nội dung.
-              </p>
-              <a 
-                href={url} 
-                download={title}
-                className="inline-flex items-center gap-2 bg-indigo-600 text-white px-6 py-2 rounded-lg font-semibold hover:bg-indigo-700 transition-all"
-              >
-                <Download size={18} /> Tải xuống ngay
-              </a>
+        <div className="flex-1 bg-gray-200 relative overflow-hidden">
+          {fileType.isPDF ? (
+            <div className="w-full h-full relative overflow-hidden bg-[#525659]">
+              {/* currently using trick to hide uuid - may need fix in future if i have time */}
+              <iframe
+                src={`${url}#toolbar=0&navpanes=0&scrollbar=1`}
+                className="absolute top-[-52px] left-0 w-full h-[calc(100%+52px)] border-none bg-white"
+                title="PDF Viewer"
+              />
+              <div className="absolute top-0 left-0 w-full h-1 bg-white z-10" />
             </div>
           ) : (
-            <iframe 
-              src={`${url}#toolbar=0`} // #toolbar=0 để ẩn thanh công cụ mặc định nếu là PDF
-              className="w-full h-full border-none" 
-              title="File Viewer"
-            />
+            <div className="flex flex-col items-center justify-center h-full space-y-4 bg-white">
+              <FileWarning size={64} className="text-gray-300" />
+              <div className="text-center">
+                <p className="text-gray-800 font-bold">Không thể xem trực tiếp</p>
+                <p className="text-gray-500 text-sm">Định dạng {contentType} cần được tải về</p>
+              </div>
+              <button onClick={handleDownload} className="bg-indigo-600 text-white px-8 py-3 rounded-xl font-bold shadow-lg hover:bg-indigo-700 transition-all">
+                Tải xuống ngay
+              </button>
+            </div>
           )}
         </div>
       </div>

@@ -3,7 +3,6 @@ package chat
 import (
 	"fmt"
 	"net/http"
-	"path/filepath"
 	"strconv"
 	"time"
 
@@ -171,9 +170,7 @@ func (h *Handler) SendMessage(c *gin.Context) {
 		return
 	}
 	studentID := val.(uint)
-
-	// mock data
-	classID := 1
+	classID := 1 // mock data
 
 	var input struct {
 		Content string `json:"content" binding:"required"`
@@ -184,13 +181,28 @@ func (h *Handler) SendMessage(c *gin.Context) {
 		return
 	}
 
+	// 1. Đếm token của User Input
+	userTokenCount := h.svc.GetTokenCount(input.Content)
+
+	// 2. Gọi Service để xử lý tin nhắn
 	aiMsg, err := h.svc.ProcessMessage(uint(sessionID), studentID, uint(classID), input.Content)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "System error"})
 		return
 	}
 
-	c.JSON(http.StatusOK, aiMsg)
+	// 3. Đếm token của AI Response
+	aiTokenCount := h.svc.GetTokenCount(aiMsg.Content)
+
+	// 4. Trả về JSON kèm theo thông số Usage
+	c.JSON(http.StatusOK, gin.H{
+		"data": aiMsg,
+		"usage": gin.H{
+			"prompt_tokens":     userTokenCount,
+			"completion_tokens": aiTokenCount,
+			"total_tokens":      userTokenCount + aiTokenCount,
+		},
+	})
 }
 
 // POST /chat-sessions
@@ -224,6 +236,8 @@ func (h *Handler) CreateSession(c *gin.Context) {
 
 // POST /chat-sessions/upload-image
 func (h *Handler) UploadImage(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8<<20)
+
 	file, header, err := c.Request.FormFile("image")
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Không tìm thấy file ảnh"})
@@ -231,30 +245,19 @@ func (h *Handler) UploadImage(c *gin.Context) {
 	}
 	defer file.Close()
 
-	filename := fmt.Sprintf("%d-%s", time.Now().Unix(), header.Filename)
-	savePath := filepath.Join("./uploads", filename)
+	userID, _ := c.Get("userID")
 
-	if err := c.SaveUploadedFile(header, savePath); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Không thể lưu file"})
+	dto := UploadImageDTO{
+		File:       file,
+		FileHeader: header,
+		UserID:     userID.(uint),
+	}
+
+	result, err := h.svc.ProcessImageUpload(dto)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	mockAIResponse := gin.H{
-		"image_url":     fmt.Sprintf("/uploads/%s", filename),
-		"detected_text": "Giải phương trình $x^2 - 5x + 6 = 0$",
-		"solution":      "Phương trình có hai nghiệm: $x_1 = 2, x_2 = 3$",
-		"steps": []gin.H{
-			{
-				"title":   "Phân tích",
-				"content": "Ta có $a=1, b=-5, c=6$",
-			},
-			{
-				"title": "Tính Delta",
-				// FIX: \Delta -> \\Delta
-				"content": "$\\Delta = (-5)^2 - 4 \\cdot 1 \\cdot 6 = 1$",
-			},
-		},
-	}
-
-	c.JSON(http.StatusOK, mockAIResponse)
+	c.JSON(http.StatusOK, result)
 }
