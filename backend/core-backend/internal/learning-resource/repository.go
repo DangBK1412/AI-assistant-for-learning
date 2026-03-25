@@ -58,65 +58,46 @@ func (r *Repository) Delete(documentID uint) error {
 }
 
 func (r *Repository) NewWithDB(tx *gorm.DB) ResourceRepository {
-    return &Repository{
-        Documents:        r.Documents.NewWithDB(tx),
-        KnowledgeBases:   r.KnowledgeBases.NewWithDB(tx),
-        TeacherResources: r.TeacherResources.NewWithDB(tx),
-        db:               tx,
-    }
+	return &Repository{
+		Documents:        r.Documents.NewWithDB(tx),
+		KnowledgeBases:   r.KnowledgeBases.NewWithDB(tx),
+		TeacherResources: r.TeacherResources.NewWithDB(tx),
+		db:               tx,
+	}
 }
 
 func (r *Repository) WithTransaction(fn func(txRepo ResourceRepository) error) error {
-    return r.db.Transaction(func(tx *gorm.DB) error {
-        return fn(NewRepository(tx)) // NewRepository returns *Repository which implements the interface
-    })
-}
-
-func FilterByGrade(grade int) func(db *gorm.DB) *gorm.DB {
-	return func(db *gorm.DB) *gorm.DB {
-		if grade > 0 {
-			return db.Where("grade_level = ?", grade)
-		}
-		return db
-	}
-}
-
-func Paginate(page, pageSize int) func(db *gorm.DB) *gorm.DB {
-	return func(db *gorm.DB) *gorm.DB {
-		offset := (page - 1) * pageSize
-		return db.Offset(offset).Limit(pageSize)
-	}
-}
-
-func FilterBySubject(subject string) func(db *gorm.DB) *gorm.DB {
-	return func(db *gorm.DB) *gorm.DB {
-		if subject != "" {
-			return db.Where("subject_category = ?", subject)
-		}
-		return db
-	}
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		return fn(NewRepository(tx)) // NewRepository returns *Repository which implements the interface
+	})
 }
 
 func (r *Repository) GetFiles(filter ResourceFilterDTO) ([]models.KnowledgeBase, int64, error) {
-	var data []models.KnowledgeBase
-	var total int64
-	Document := "Document" // query string
-
-	baseQuery := r.db.Model(&models.KnowledgeBase{}).
-		Scopes(
-			FilterByGrade(filter.GradeID),
-			FilterBySubject(filter.Subject),
-		)
-
-	// count valid before paginate
-	if err := baseQuery.Count(&total).Error; err != nil {
-		return nil, 0, err
+	// 1. Định nghĩa các filters
+	filterByGrade := func(db *gorm.DB) *gorm.DB {
+		if filter.GradeID > 0 {
+			return db.Where("grade_level = ?", filter.GradeID)
+		}
+		return db
 	}
 
-	err := baseQuery.
-		Preload(Document).
-		Scopes(Paginate(filter.Page, filter.PageSize)).
-		Find(&data).Error
+	filterBySubject := func(db *gorm.DB) *gorm.DB {
+		if filter.Subject != "" {
+			return db.Where("subject_category = ?", filter.Subject)
+		}
+		return db
+	}
 
-	return data, total, err
+	preloadDocument := func(db *gorm.DB) *gorm.DB {
+		return db.Preload("Document")
+	}
+
+	// 2. Gọi GetWithScopes (truyền page và pageSize riêng biệt)
+	return r.KnowledgeBases.GetWithScopes(
+		filter.Page,
+		filter.PageSize,
+		filterByGrade,
+		filterBySubject,
+		preloadDocument,
+	)
 }

@@ -8,14 +8,16 @@ import (
 
 // use for unit test
 type AuthRepository interface {
-    GetUserByID(userID uint) (*models.User, error)
-    GetUserByUsername(username string) (*models.User, error)
-    CreateUser(user *models.User) (*models.User, error)
-    CreateUsers(users []*models.User) error
-    UpdateUser(user *models.User) error
-    
-    WithTransaction(fn func(tx *gorm.DB) error) error
-    NewWithDB(tx *gorm.DB) *Repository 
+	GetUserByID(userID uint) (*models.User, error)
+	GetUserByUsername(username string) (*models.User, error)
+	CreateUser(user *models.User) (*models.User, error)
+	CreateUsers(users []*models.User) error
+	UpdateUser(user *models.User) error
+
+	WithTransaction(fn func(tx *gorm.DB) error) error
+	NewWithDB(tx *gorm.DB) *Repository
+
+	GetUsersByRole(role string, page, pageSize int) ([]models.User, int64, error)
 }
 
 type Repository struct {
@@ -32,10 +34,10 @@ func NewRepository(db *gorm.DB) *Repository {
 
 // delegation
 func (r *Repository) NewWithDB(tx *gorm.DB) *Repository {
-    return &Repository{
-        Users: r.Users.NewWithDB(tx),
-        db:             tx,
-    }
+	return &Repository{
+		Users: r.Users.NewWithDB(tx),
+		db:    tx,
+	}
 }
 
 func (r *Repository) CreateUser(user *models.User) (*models.User, error) {
@@ -44,7 +46,7 @@ func (r *Repository) CreateUser(user *models.User) (*models.User, error) {
 }
 
 func (r *Repository) CreateUsers(users []*models.User) error {
-    return r.db.CreateInBatches(users, 100).Error
+	return r.db.CreateInBatches(users, 100).Error
 }
 
 func (r *Repository) GetUserByUsername(username string) (*models.User, error) {
@@ -67,5 +69,18 @@ func (r *Repository) UpdateUser(user *models.User) error {
 }
 
 func (r *Repository) WithTransaction(fn func(tx *gorm.DB) error) error {
-    return r.Users.WithTransaction(fn)
+	return r.Users.WithTransaction(fn)
+}
+
+func FilterByRole(role string) func(db *gorm.DB) *gorm.DB {
+	return func(db *gorm.DB) *gorm.DB {
+		if role != "" {
+			return db.Where("role = ?", role)
+		}
+		return db
+	}
+}
+
+func (r *Repository) GetUsersByRole(role string, page, pageSize int) ([]models.User, int64, error) {
+	return r.Users.GetWithScopes(page, pageSize, FilterByRole(role))
 }
