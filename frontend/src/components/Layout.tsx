@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Outlet, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import ProfileModal from './Profile/ProfileModal';
+import ProfileModal from './User/ProfileModal';
 import {
   BookOpen,
   MessageSquare,
@@ -33,7 +33,7 @@ const Layout: React.FC = () => {
   const navItems = [
     { name: 'Học tập', path: '/lessons', icon: <BookOpen size={20} />, roles: ['teacher', 'admin'] },
     { name: 'Trợ lý AI', path: '/chat', icon: <MessageSquare size={20} />, roles: ['student', 'teacher', 'admin'] },
-    { name: 'Quản trị', path: '/admin', icon: <LayoutDashboard size={20} />, roles: ['teacher', 'admin'] },
+    { name: 'Quản trị', path: '/admin', icon: <LayoutDashboard size={20} />, roles: ['admin'] },
     { name: 'Feedback', path: '/admin/feedback', icon: <MessageSquareQuote size={20} />, roles: ['admin'] },
     { name: 'Lớp học', path: '/class', icon: <GraduationCap size={20} />, roles: ['admin', 'teacher'] },
   ];
