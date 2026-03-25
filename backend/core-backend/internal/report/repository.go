@@ -69,37 +69,35 @@ func (r *Repository) GetMistakeStats(topicID, classID uint) ([]MistakeStat, erro
 }
 
 func (r *Repository) GetStudentProgressList(classID *uint, topicID *uint) ([]models.StudentProgress, error) {
-	var progressList []models.StudentProgress
+	var scopes []func(*gorm.DB) *gorm.DB
 
-	query := r.db
+	// 1. Base Scope
+	scopes = append(scopes, func(db *gorm.DB) *gorm.DB {
+		return db.Preload("Student")
+	})
 
-	// student progress query
-	query = r.scopeProgressBase(query)
-
-	// filter by classID (if possible)
+	// 2. Filter Class - Sử dụng logic JOIN của bạn
 	if classID != nil && *classID > 0 {
-		query = r.scopeFilterByClass(query, *classID)
+		scopes = append(scopes, func(db *gorm.DB) *gorm.DB {
+			return db.Joins("JOIN class_enrollments ON class_enrollments.student_id = student_progress.student_id").
+				Where("class_enrollments.class_id = ?", *classID)
+		})
 	}
 
-	// filter by topic (if possible)
+	// 3. Filter Topic
 	if topicID != nil && *topicID > 0 {
-		query = r.scopeFilterByTopic(query, *topicID)
+		scopes = append(scopes, func(db *gorm.DB) *gorm.DB {
+			return db.Where("student_progress.topic_id = ?", *topicID)
+		})
 	}
 
-	err := query.Order("mastery_score DESC").Find(&progressList).Error
+	// 4. Order
+	scopes = append(scopes, func(db *gorm.DB) *gorm.DB {
+		return db.Preload("Student").Order("mastery_score DESC")
+	})
 
-	return progressList, err
-}
+	// Sử dụng FindWithScopes từ BaseRepository
+	data, _, err := r.StudentProgress.GetWithScopes(0, 0, scopes...)
 
-func (r *Repository) scopeProgressBase(db *gorm.DB) *gorm.DB {
-	return db.Model(&models.StudentProgress{}).Preload("Student")
-}
-
-func (r *Repository) scopeFilterByClass(db *gorm.DB, classID uint) *gorm.DB {
-	return db.Joins("JOIN class_enrollments ON class_enrollments.student_id = student_progress.student_id").
-		Where("class_enrollments.class_id = ?", classID)
-}
-
-func (r *Repository) scopeFilterByTopic(db *gorm.DB, topicID uint) *gorm.DB {
-	return db.Where("student_progress.topic_id = ?", topicID)
+	return data, err
 }

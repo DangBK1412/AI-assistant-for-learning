@@ -10,7 +10,7 @@ import (
 
 	"github.com/DangBK1412/backend/core-backend/internal/academic"
 	"github.com/DangBK1412/backend/core-backend/internal/models"
-	"github.com/DangBK1412/backend/core-backend/internal/shared/middleware/auth"
+	middleware "github.com/DangBK1412/backend/core-backend/internal/shared/middleware"
 	"github.com/xuri/excelize/v2"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
@@ -25,6 +25,10 @@ type AuthService interface {
 	UpdatePassword(userID uint, oldPassword, newPassword string) error
 	ProcessBulkToCSV(file io.Reader, classID uint, creatorRole string) (*bytes.Buffer, error)
 	ProcessBulkToExcel(file io.Reader, classID uint, creatorRole string) (*bytes.Buffer, error)
+
+	GetAllUsers(page, pageSize int) ([]models.User, int64, error)
+	GetAllTeachers(page, pageSize int) ([]models.User, int64, error)
+	GetAllStudents(page, pageSize int) ([]models.User, int64, error)
 }
 
 type Service struct {
@@ -86,7 +90,7 @@ func (s *Service) Login(username, password string) (string, error) {
 		return "", errors.New("invalid username or password")
 	}
 
-	token, err := auth.GenerateToken(user.ID, user.Role)
+	token, err := middleware.GenerateToken(user.ID, user.Role)
 	if err != nil {
 		return "", errors.New("failed to generate token")
 	}
@@ -275,8 +279,8 @@ func (s *Service) generateResultExcel(rows [][]string) (*bytes.Buffer, error) {
 	outF.SetActiveSheet(0)
 
 	headerStyle, _ := outF.NewStyle(&excelize.Style{
-		Font: &excelize.Font{Bold: true, Color: "#FFFFFF"},
-		Fill: excelize.Fill{Type: "pattern", Color: []string{"#4472C4"}, Pattern: 1}, //blue
+		Font:      &excelize.Font{Bold: true, Color: "#FFFFFF"},
+		Fill:      excelize.Fill{Type: "pattern", Color: []string{"#4472C4"}, Pattern: 1}, //blue
 		Alignment: &excelize.Alignment{Horizontal: "center"},
 	})
 
@@ -300,7 +304,7 @@ func (s *Service) generateResultExcel(rows [][]string) (*bytes.Buffer, error) {
 			// define header
 			outF.SetCellValue(outSheet, resCell, "Registration Result")
 			outF.SetCellStyle(outSheet, resCell, resCell, headerStyle)
-			
+
 			// Apply style for all header
 			lastColName, _ := excelize.CoordinatesToCellName(resColIdx, 1)
 			outF.SetCellStyle(outSheet, "A1", lastColName, headerStyle)
@@ -315,4 +319,16 @@ func (s *Service) generateResultExcel(rows [][]string) (*bytes.Buffer, error) {
 	outF.SetColWidth(outSheet, "A", "C", 25)
 
 	return outF.WriteToBuffer()
+}
+
+func (s *Service) GetAllUsers(page, pageSize int) ([]models.User, int64, error) {
+	return s.repo.GetUsersByRole("", page, pageSize)
+}
+
+func (s *Service) GetAllTeachers(page, pageSize int) ([]models.User, int64, error) {
+	return s.repo.GetUsersByRole("teacher", page, pageSize)
+}
+
+func (s *Service) GetAllStudents(page, pageSize int) ([]models.User, int64, error) {
+	return s.repo.GetUsersByRole("student", page, pageSize)
 }

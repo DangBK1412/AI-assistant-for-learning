@@ -163,7 +163,7 @@ func (h *Handler) Me(c *gin.Context) {
 	})
 }
 
-// POST /auth/reset-password
+// POST /reset-password
 func (h *Handler) ResetPassword(c *gin.Context) {
 	var req struct {
 		NewPassword string `json:"new_password" binding:"required"`
@@ -205,5 +205,58 @@ func (h *Handler) Logout(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{
 		"message": "Logged out successfully",
+	})
+}
+
+// GET /auth/users?page=1&pageSize=10
+func (h *Handler) GetAllUsers(c *gin.Context) {
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "10"))
+
+	users, total, err := h.svc.GetAllUsers(page, pageSize)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Không thể lấy danh sách người dùng"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"data":     users,
+		"total":    total,
+		"page":     page,
+		"pageSize": pageSize,
+	})
+}
+
+// GET /auth/teachers?page=1&pageSize=10
+func (h *Handler) GetAllTeachers(c *gin.Context) {
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "10"))
+
+	users, total, err := h.svc.GetAllTeachers(page, pageSize)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Không thể lấy danh sách giáo viên"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"data":  users,
+		"total": total,
+	})
+}
+
+// GET /auth/students?page=1&pageSize=10
+func (h *Handler) GetAllStudents(c *gin.Context) {
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "10"))
+
+	users, total, err := h.svc.GetAllStudents(page, pageSize)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Không thể lấy danh sách học sinh"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"data":  users,
+		"total": total,
 	})
 }

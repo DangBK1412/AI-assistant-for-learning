@@ -8,9 +8,9 @@ import (
 	"github.com/DangBK1412/backend/core-backend/internal/auth" // auth handler
 	"github.com/DangBK1412/backend/core-backend/internal/chat"
 	learningresource "github.com/DangBK1412/backend/core-backend/internal/learning-resource"
+	"github.com/DangBK1412/backend/core-backend/internal/models"
 	"github.com/DangBK1412/backend/core-backend/internal/report"
-	"github.com/DangBK1412/backend/core-backend/internal/shared/middleware"
-	. "github.com/DangBK1412/backend/core-backend/internal/shared/middleware/auth"
+	. "github.com/DangBK1412/backend/core-backend/internal/shared/middleware"
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
 )
@@ -31,8 +31,8 @@ func SetupRouter(container *app.AppContainer) *gin.Engine {
 		MaxAge:           12 * time.Hour,
 	}))
 
-	router.Use(middleware.ErrorHandler())        // log error
-	router.Use(middleware.RateLimitMiddleware()) // limit to 100 requests per minute per IP
+	router.Use(ErrorHandler())        // log error
+	router.Use(RateLimitMiddleware()) // limit to 100 requests per minute per IP
 
 	// group api (versioning)
 	api := router.Group("/api/v1")
@@ -56,21 +56,37 @@ func SetupRouter(container *app.AppContainer) *gin.Engine {
 func registerAuthRoutes(routeGroup *gin.RouterGroup, service auth.AuthService) {
 	handler := auth.NewHandler(service)
 	auth := routeGroup.Group("/auth")
+	user := routeGroup.Group("/users")
 
-	// public route
+	// public
 	auth.POST("/login", handler.Login)
-	// auth.POST("/reset-password", handler.ResetPassword)
 
-	protected := auth.Group("/")
-	protected.Use(AuthMiddleware())
+	// user
+	auth_protected := auth.Group("/")
+	auth_protected.Use(AuthMiddleware())
 	{
-		protected.POST("/update-password", handler.UpdatePassword)
-		protected.GET("/me", handler.Me)
-		protected.POST("/logout", handler.Logout)
+		auth_protected.POST("/update-password", handler.UpdatePassword)
+		auth_protected.GET("/me", handler.Me)
+		auth_protected.POST("/logout", handler.Logout)
+	}
 
-		// register students
-		protected.POST("/register-file-excel", handler.BulkRegisterExcel)
-		protected.POST("/register-file-csv", handler.BulkRegisterCSV)
+	// admin/teacher management
+	user_protected := user.Group("/")
+	user_protected.Use(AuthMiddleware())
+	{
+
+		auth_protected.GET("", RoleMiddleware(models.RoleAdmin), handler.GetAllUsers)
+		auth_protected.GET("/teachers", RoleMiddleware(models.RoleAdmin), handler.GetAllTeachers)
+		auth_protected.POST("/reset-password", RoleMiddleware(models.RoleAdmin), handler.ResetPassword)
+
+		// register student
+		studentManager := auth_protected.Group("/")
+		studentManager.Use(RoleMiddleware(models.RoleAdmin, models.RoleTeacher))
+		{
+			studentManager.GET("/students", handler.GetAllStudents)
+			studentManager.POST("/register-file-excel", handler.BulkRegisterExcel)
+			studentManager.POST("/register-file-csv", handler.BulkRegisterCSV)
+		}
 	}
 }
 
@@ -79,36 +95,60 @@ func registerChatRoutes(routeGroup *gin.RouterGroup, svc chat.ChatService) {
 	// register.GET("/health", h.HealthCheck)
 	chat := routeGroup.Group("/chat-sessions")
 
-	chat.POST("", handler.CreateSession)
-	chat.POST("/:id", handler.SendMessage)
-	chat.POST("/upload-image", handler.UploadImage)
-	chat.POST("/solve", handler.SolveMock)
+	chat_protected := chat.Group("/")
+	chat_protected.Use(AuthMiddleware())
+	{
+		chat_protected.POST("", handler.CreateSession)
+		chat_protected.POST("/:id", handler.SendMessage)
+		chat_protected.POST("/upload-image", handler.UploadImage)
+		chat_protected.POST("/solve", handler.SolveMock)
+	}
 }
 
 func registerAcademicRoutes(routeGroup *gin.RouterGroup, service academic.AcademicService) {
 	handler := academic.NewHandler(service)
 	academic := routeGroup.Group("/academic")
 
-	academic.GET("/classrooms/:id", handler.GetClassroomByID)
-	academic.POST("/classrooms", handler.CreateClassroom)
-	academic.POST("/semesters", handler.CreateSemester)
-	academic.GET("/students/:id", handler.GetStudentGradeByStudentID)
+	academic_protected := academic.Group("/")
+	academic_protected.Use(
+		AuthMiddleware(),
+		RoleMiddleware(models.RoleAdmin, models.RoleTeacher))
+	{
+		academic_protected.GET("/classrooms/:id", handler.GetClassroomByID)
+		academic_protected.POST("/classrooms", handler.CreateClassroom)
+		academic_protected.POST("/semesters", handler.CreateSemester)
+		academic_protected.GET("/students/:id", handler.GetStudentGradeByStudentID)
+	}
 }
 
 func registerLearningResourceRoutes(routeGroup *gin.RouterGroup, service learningresource.ResourceService) {
 	handler := learningresource.NewHandler(service)
 	learningresource := routeGroup.Group("/learning-resources")
 
-	learningresource.GET("/files", handler.GetFiles)
-	learningresource.POST("/files/uploads", handler.Upload)
-	learningresource.GET("/files/:id/views", handler.View)
-	learningresource.GET("/files/:id/downloads", handler.Download)
-	learningresource.DELETE("/files/:id", handler.Delete)
+	learning_rsc_protected := learningresource.Group("/")
+	learning_rsc_protected.Use(
+		AuthMiddleware(),
+		RoleMiddleware(models.RoleAdmin, models.RoleTeacher))
+	{
+		learning_rsc_protected.GET("/files", handler.GetFiles)
+		learning_rsc_protected.POST("/files/uploads", handler.Upload)
+		learning_rsc_protected.GET("/files/:id/downloads", handler.Download)
+		learning_rsc_protected.GET("/files/:id/views", handler.View)
+		learning_rsc_protected.DELETE("/files/:id", handler.Delete)
+	}
+
 }
 
 func registerReportRoutes(routeGroup *gin.RouterGroup, service report.ReportService) {
 	handler := report.NewHandler(service)
 	report := routeGroup.Group("/reports")
 
-	report.GET("/topics/:id", handler.GetTopicReport)
+	report_protected := report.Group("/")
+	report_protected.Use(
+		AuthMiddleware(),
+		RoleMiddleware(models.RoleAdmin),
+	)
+	{
+		report_protected.GET("/topics/:id", handler.GetTopicReport)
+	}
 }
