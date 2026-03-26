@@ -35,7 +35,7 @@ func SetupRouter(container *app.AppContainer) *gin.Engine {
 	router.Use(RateLimitMiddleware()) // limit to 100 requests per minute per IP
 
 	// group api (versioning)
-	api := router.Group("/api/v1")
+	api := router.Group("/api/v1") // maybe change to use struct instead of hardcode
 
 	// hybrid route
 	registerAuthRoutes(api, container.AuthService)
@@ -75,12 +75,13 @@ func registerAuthRoutes(routeGroup *gin.RouterGroup, service auth.AuthService) {
 	user_protected.Use(AuthMiddleware())
 	{
 
-		auth_protected.GET("", RoleMiddleware(models.RoleAdmin), handler.GetAllUsers)
-		auth_protected.GET("/teachers", RoleMiddleware(models.RoleAdmin), handler.GetAllTeachers)
-		auth_protected.POST("/reset-password", RoleMiddleware(models.RoleAdmin), handler.ResetPassword)
+		user_protected.GET("", RoleMiddleware(models.RoleAdmin), handler.GetAllUsers)
+		user_protected.GET("/teachers", RoleMiddleware(models.RoleAdmin), handler.GetAllTeachers)
+		user_protected.PATCH("/:id/toggle-active", RoleMiddleware(models.RoleAdmin), handler.ToggleUserActive)
+		user_protected.POST("/reset-password", RoleMiddleware(models.RoleAdmin), handler.ResetPassword)
 
 		// register student
-		studentManager := auth_protected.Group("/")
+		studentManager := user_protected.Group("/")
 		studentManager.Use(RoleMiddleware(models.RoleAdmin, models.RoleTeacher))
 		{
 			studentManager.GET("/students", handler.GetAllStudents)
@@ -112,12 +113,14 @@ func registerAcademicRoutes(routeGroup *gin.RouterGroup, service academic.Academ
 	academic_protected := academic.Group("/")
 	academic_protected.Use(
 		AuthMiddleware(),
-		RoleMiddleware(models.RoleAdmin, models.RoleTeacher))
+		RoleMiddleware(models.RoleTeacher, models.RoleAdmin))
 	{
 		academic_protected.GET("/classrooms/:id", handler.GetClassroomByID)
 		academic_protected.POST("/classrooms", handler.CreateClassroom)
 		academic_protected.POST("/semesters", handler.CreateSemester)
 		academic_protected.GET("/students/:id", handler.GetStudentGradeByStudentID)
+		academic_protected.GET("/classrooms", handler.GetMyClasses)
+		academic_protected.GET("/classrooms/:id/students", handler.GetStudentsInClass)
 	}
 }
 

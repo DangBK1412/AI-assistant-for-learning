@@ -17,6 +17,9 @@ type AcademicService interface {
 	AssignStudentsToClassBulk(enrollments []models.ClassEnrollment) error
 	AssignStudentsToClassBulkWithTx(tx *gorm.DB, enrollments []models.ClassEnrollment) error
 	GetStudentGradeByStudentID(studentID uint) (uint, error)
+	GetTeacherClasses(teacherID uint, page, pageSize int, semesterID uint) ([]ClassResponse, int64, error)
+	GetStudentsByClass(classID uint, page, pageSize int) ([]models.User, int64, error)
+	GetCurrentSemester() (*models.Semester, error)
 }
 
 type Service struct {
@@ -32,24 +35,32 @@ func (s *Service) GetClassroomByID(classroomID uint) (*models.Class, error) {
 }
 
 func (s *Service) CreateClassroom(classroom *models.Class) error {
-	semester, err := s.repo.GetSemesterByID(classroom.SemesterID)
-
+	// 1. Lấy học kỳ đang Active
+	activeSemester, err := s.repo.GetActiveSemester()
 	if err != nil {
-		return fmt.Errorf("database error when fetching semester: %w", err)
+		return fmt.Errorf("lỗi truy vấn học kỳ: %w", err)
 	}
 
-	if semester == nil {
-		return errors.New("semester not found")
+	// 2. Kiểm tra sự tồn tại của học kỳ
+	if activeSemester == nil {
+		return errors.New("không tìm thấy học kỳ nào đang hoạt động")
 	}
 
-	if time.Now().After(semester.EndDate) {
-		return errors.New("cannot create classroom in a finished semester")
+	// 3. Gán SemesterID tự động cho lớp học (QUAN TRỌNG)
+	classroom.SemesterID = activeSemester.ID
+
+	// 4. Kiểm tra thời hạn học kỳ (Dùng UTC để đồng nhất nếu server chạy trên Docker/Cloud)
+	if time.Now().After(activeSemester.EndDate) {
+		return fmt.Errorf("không thể tạo lớp: năm học %s đã kết thúc vào ngày %s",
+			activeSemester.Year, activeSemester.EndDate.Format("02/01/2006"))
 	}
 
+	// 5. Kiểm tra khối lớp (Middle School: 6-9)
 	if classroom.GradeLevel < 6 || classroom.GradeLevel > 9 {
-		return errors.New("grade level must be between 6 and 9")
+		return errors.New("khối lớp phải nằm trong khoảng từ 6 đến 9")
 	}
 
+	// 6. Thực hiện tạo lớp
 	return s.repo.CreateClassroom(classroom)
 }
 
@@ -87,4 +98,36 @@ func (s *Service) AssignStudentsToClassBulkWithTx(tx *gorm.DB, enrollments []mod
 
 func (s *Service) GetStudentGradeByStudentID(studentID uint) (uint, error) {
 	return s.repo.GetStudentGradeByID(studentID)
+}
+
+func (s *Service) GetTeacherClasses(teacherID uint, page, pageSize int, semesterID uint) ([]ClassResponse, int64, error) {
+	classes, total, err := s.repo.GetClassesByTeacher(teacherID, page, pageSize, semesterID)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	resp := make([]ClassResponse, len(classes))
+	for i, c := range classes {
+		resp[i] = ToClassResponse(c)
+	}
+
+	return resp, total, nil
+}
+
+func (s *Service) GetStudentsByClass(classID uint, page, pageSize int) ([]models.User, int64, error) {
+
+	students, total, err := s.repo.GetStudentsByClassID(classID, page, pageSize)
+	if err != nil {
+		return nil, 0, fmt.Errorf("service error fetching students: %w", err)
+	}
+
+	return students, total, nil
+}
+
+func (s *Service) GetCurrentSemester() (*models.Semester, error) {
+	semester, err := s.repo.GetActiveSemester()
+	if err != nil {
+		return nil, err
+	}
+	return semester, nil
 }

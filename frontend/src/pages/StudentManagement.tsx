@@ -3,24 +3,29 @@ import ClassList from '../components/StudentManagement/ClassList';
 import StudentList from '../components/StudentManagement/StudentList';
 import ChatHistory from '../components/Chat/ChatHistory';
 import StudentProgressChart from '../components/StudentManagement/StudentProgressChart';
-import { ArrowLeft, GraduationCap, Plus, X } from 'lucide-react';
+import { ArrowLeft, GraduationCap, Plus, X, Loader2 } from 'lucide-react';
+import { academicService } from '../services/academic';
 
 /* =======================
-   MODAL COMPONENT
+    MODAL COMPONENT
 ======================= */
-const CreateClassModal = ({ isOpen, onClose, onSubmit }: { 
+const CreateClassModal = ({ isOpen, onClose, onSubmit, isLoading }: { 
   isOpen: boolean; 
   onClose: () => void; 
-  onSubmit: (data: any) => void 
+  onSubmit: (data: { className: string; gradeLevel: number }) => void;
+  isLoading: boolean;
 }) => {
   const [formData, setFormData] = useState({
-    ClassName: '',
-    GradeLevel: 9,
-    TeacherID: 2,
-    SemesterID: 1
+    className: '',
+    gradeLevel: 9,
   });
 
   if (!isOpen) return null;
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    onSubmit(formData);
+  };
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
@@ -32,43 +37,33 @@ const CreateClassModal = ({ isOpen, onClose, onSubmit }: {
           </button>
         </div>
 
-        <form className="p-6 space-y-4" onSubmit={(e) => {
-          e.preventDefault();
-          onSubmit(formData);
-        }}>
+        <form className="p-6 space-y-4" onSubmit={handleSubmit}>
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Tên lớp</label>
             <input
               type="text"
               required
-              placeholder="Ví dụ: 9A1, 10B2..."
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none"
-              onChange={(e) => setFormData({...formData, ClassName: e.target.value})}
+              disabled={isLoading}
+              placeholder="Ví dụ: 9A1, 8B2..."
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none disabled:bg-gray-50 transition-all"
+              value={formData.className}
+              onChange={(e) => setFormData({...formData, className: e.target.value})}
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Khối</label>
-              <select 
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none"
-                value={formData.GradeLevel}
-                onChange={(e) => setFormData({...formData, GradeLevel: parseInt(e.target.value)})}
-              >
-                {[6, 7, 8, 9, 10, 11, 12].map(g => <option key={g} value={g}>Khối {g}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Học kỳ</label>
-              <select 
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none"
-                value={formData.SemesterID}
-                onChange={(e) => setFormData({...formData, SemesterID: parseInt(e.target.value)})}
-              >
-                <option value={1}>Học kỳ 1</option>
-                <option value={2}>Học kỳ 2</option>
-              </select>
-            </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Khối lớp (THCS)</label>
+            <select 
+              disabled={isLoading}
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none bg-white cursor-pointer"
+              value={formData.gradeLevel}
+              onChange={(e) => setFormData({...formData, gradeLevel: parseInt(e.target.value)})}
+            >
+              {[6, 7, 8, 9].map(g => <option key={g} value={g}>Khối {g}</option>)}
+            </select>
+            <p className="mt-2 text-xs text-gray-400 italic">
+              * Hệ thống sẽ tự động gán vào học kỳ đang hoạt động.
+            </p>
           </div>
 
           <div className="pt-4 flex gap-3">
@@ -81,9 +76,11 @@ const CreateClassModal = ({ isOpen, onClose, onSubmit }: {
             </button>
             <button
               type="submit"
-              className="flex-1 px-4 py-2 bg-indigo-600 text-white rounded-lg font-medium hover:bg-indigo-700 transition-colors shadow-md shadow-indigo-200"
+              disabled={isLoading || !formData.className.trim()}
+              className="flex-1 px-4 py-2 bg-indigo-600 text-white rounded-lg font-medium hover:bg-indigo-700 transition-colors shadow-md shadow-indigo-200 flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              Tạo lớp
+              {isLoading ? <Loader2 size={18} className="animate-spin" /> : <Plus size={18} />}
+              {isLoading ? 'Đang tạo...' : 'Tạo lớp'}
             </button>
           </div>
         </form>
@@ -93,26 +90,45 @@ const CreateClassModal = ({ isOpen, onClose, onSubmit }: {
 };
 
 /* =======================
-   MAIN COMPONENT
+    MAIN COMPONENT
 ======================= */
 const StudentManagement: React.FC = () => {
-  const [selectedClass, setSelectedClass] = useState<string | null>(null);
+  const [selectedClassId, setSelectedClassId] = useState<number | null>(null);
+  const [selectedClassName, setSelectedClassName] = useState<string>("");
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
+  
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isCreating, setIsCreating] = useState(false);
 
   const handleBack = () => {
     if (selectedStudentId) {
       setSelectedStudentId(null);
-    } else if (selectedClass) {
-      setSelectedClass(null);
+    } else if (selectedClassId) {
+      setSelectedClassId(null);
+      setSelectedClassName("");
     }
   };
 
-  const handleCreateClass = (data: any) => {
-    console.log("Dữ liệu gửi lên API:", data);
-    // Ở đây bạn gọi API: axios.post('/api/classes', data)
-    alert(`Đã tạo lớp ${data.ClassName} thành công!`);
-    setIsModalOpen(false);
+  const handleSelectClass = (id: number, name: string) => {
+    setSelectedClassId(id);
+    setSelectedClassName(name);
+  };
+
+  const handleCreateClass = async (data: { className: string; gradeLevel: number }) => {
+    setIsCreating(true);
+    try {
+      await academicService.createClassroom(data);
+      alert(`Đã tạo lớp ${data.className} thành công!`);
+      setIsModalOpen(false);
+      // Thay vì reload, bạn nên dùng một state để trigger re-fetch ClassList
+      // Ở đây dùng reload để nhanh chóng đồng bộ
+      window.location.reload(); 
+    } catch (error: any) {
+      const errMsg = error.response?.data?.error || "Không thể tạo lớp học. Vui lòng kiểm tra lại.";
+      alert(errMsg);
+    } finally {
+      setIsCreating(false);
+    }
   };
 
   // 1. GIAO DIỆN CHI TIẾT HỌC SINH
@@ -120,7 +136,7 @@ const StudentManagement: React.FC = () => {
     return (
       <div className="p-8 bg-gray-50 min-h-screen">
         <button onClick={handleBack} className="flex items-center gap-2 text-indigo-600 mb-6 hover:underline font-medium">
-          <ArrowLeft size={20} /> Quay lại danh sách lớp {selectedClass}
+          <ArrowLeft size={20} /> Quay lại danh sách lớp {selectedClassName}
         </button>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -128,15 +144,15 @@ const StudentManagement: React.FC = () => {
             <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
               <div className="w-20 h-20 bg-indigo-100 rounded-full mx-auto mb-4 flex items-center justify-center text-2xl font-bold text-indigo-600">HS</div>
               <h2 className="text-center text-xl font-bold text-gray-800">Nguyễn Văn An</h2>
-              <p className="text-center text-gray-500 text-sm">ID: {selectedStudentId} | Lớp: {selectedClass}</p>
+              <p className="text-center text-gray-500 text-sm">ID: {selectedStudentId} | Lớp: {selectedClassName}</p>
             </div>
             <ChatHistory />
           </div>
           <div className="lg:col-span-2 space-y-6">
             <StudentProgressChart />
             <div className="bg-white p-6 rounded-xl border border-gray-100">
-               <h3 className="font-bold mb-2">Đánh giá của AI</h3>
-               <p className="text-sm text-gray-600">Học sinh đang cải thiện tốt kỹ năng giải bài tập...</p>
+                <h3 className="font-bold mb-2 text-gray-800">Đánh giá của AI</h3>
+                <p className="text-sm text-gray-600 italic">"Học sinh đang cải thiện tốt kỹ năng giải bài tập logic, tuy nhiên cần chú trọng thêm phần hình học không gian."</p>
             </div>
           </div>
         </div>
@@ -145,7 +161,7 @@ const StudentManagement: React.FC = () => {
   }
 
   // 2. GIAO DIỆN DANH SÁCH HỌC SINH TRONG LỚP
-  if (selectedClass) {
+  if (selectedClassId) {
     return (
       <div className="p-8 bg-gray-50 min-h-screen">
         <div className="flex items-center justify-between mb-6">
@@ -153,11 +169,15 @@ const StudentManagement: React.FC = () => {
             <ArrowLeft size={20} /> Quay lại danh sách lớp học
           </button>
           <div className="text-right">
-            <h2 className="text-2xl font-bold text-gray-800">Lớp {selectedClass}</h2>
-            <p className="text-sm text-gray-500">Danh sách học sinh niên khóa 2025-2026</p>
+            <h2 className="text-2xl font-bold text-gray-800">Lớp {selectedClassName}</h2>
+            <p className="text-sm text-gray-500">Quản lý thành viên & Tiến độ</p>
           </div>
         </div>
-        <StudentList onSelectStudent={(id) => setSelectedStudentId(id)} />
+        <StudentList 
+            classId={selectedClassId} 
+            className={selectedClassName} 
+            onSelectStudent={(id) => setSelectedStudentId(id)} 
+        />
       </div>
     );
   }
@@ -170,7 +190,7 @@ const StudentManagement: React.FC = () => {
           <h2 className="text-2xl font-bold text-gray-800 flex items-center gap-2">
             <GraduationCap className="text-indigo-600" /> Quản lý Lớp học
           </h2>
-          <p className="text-gray-500">Chọn một lớp để quản lý tiến độ học sinh</p>
+          <p className="text-gray-500 text-sm">Chọn một lớp để bắt đầu theo dõi tiến độ học tập</p>
         </div>
         
         <button 
@@ -182,11 +202,11 @@ const StudentManagement: React.FC = () => {
         </button>
       </div>
 
-      <ClassList onSelectClass={(className) => setSelectedClass(className)} />
+      <ClassList onSelectClass={handleSelectClass} />
 
-      {/* MODAL */}
       <CreateClassModal 
         isOpen={isModalOpen} 
+        isLoading={isCreating}
         onClose={() => setIsModalOpen(false)} 
         onSubmit={handleCreateClass}
       />

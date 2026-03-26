@@ -1,55 +1,80 @@
-import React, { useState } from 'react';
-import { Users, BookOpen, ChevronRight, ChevronLeft } from 'lucide-react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { Users, BookOpen, ChevronRight, ChevronLeft, Loader2 } from 'lucide-react';
+import { academicService } from '../../services/academic';
 
 /* =======================
-   Types
+   Types
 ======================= */
-interface ClassItem {
-  id: string;
-  name: string;
-  studentCount: number;
-  subject: string;
-  status: 'active' | 'archived';
-}
-
 interface Props {
-  onSelectClass: (className: string) => void;
+  // Cập nhật để truyền cả ID và Name
+  onSelectClass: (classId: number, className: string) => void;
 }
 
 const ClassList: React.FC<Props> = ({ onSelectClass }) => {
+  const [classes, setClasses] = useState<any[]>([]);
+  const [total, setTotal] = useState(0);
   const [currentPage, setCurrentPage] = useState(1);
+  const [isLoading, setIsLoading] = useState(false);
   const classesPerPage = 6;
 
-  // 1. Mock Data: Tạo 12 lớp để đủ sang trang thứ 2
-  const allClasses: ClassItem[] = [
-    { id: 'C01', name: '12A1', studentCount: 45, subject: 'Toán học', status: 'active' },
-    { id: 'C02', name: '12A5', studentCount: 42, subject: 'Toán học', status: 'active' },
-    { id: 'C03', name: '11B2', studentCount: 38, subject: 'Toán học', status: 'active' },
-    { id: 'C04', name: '10C1', studentCount: 40, subject: 'Vật lý', status: 'active' },
-    { id: 'C05', name: '12D3', studentCount: 35, subject: 'Toán học', status: 'active' },
-    { id: 'C06', name: '11A2', studentCount: 44, subject: 'Toán học', status: 'active' },
-    { id: 'C07', name: '10B5', studentCount: 39, subject: 'Hóa học', status: 'active' },
-    { id: 'C08', name: '12A2', studentCount: 41, subject: 'Toán học', status: 'active' },
-    { id: 'C09', name: '11C4', studentCount: 37, subject: 'Toán học', status: 'active' },
-    { id: 'C10', name: '10A1', studentCount: 43, subject: 'Vật lý', status: 'active' },
-    { id: 'C11', name: '12B1', studentCount: 40, subject: 'Toán học', status: 'active' },
-    { id: 'C12', name: '11D2', studentCount: 36, subject: 'Toán học', status: 'active' },
+  // 1. Mock Data dự phòng
+  const mockClasses = [
+    { id: 1, class_name: '12A1', grade_level: 12, status: 'active' },
+    { id: 2, class_name: '12A5', grade_level: 12, status: 'active' },
+    { id: 3, class_name: '11B2', grade_level: 11, status: 'active' },
+    { id: 4, class_name: '10C1', grade_level: 10, status: 'active' },
+    { id: 5, class_name: '12D3', grade_level: 12, status: 'active' },
+    { id: 6, class_name: '11A2', grade_level: 11, status: 'active' },
   ];
 
-  // 2. Logic Phân trang
-  const totalPages = Math.ceil(allClasses.length / classesPerPage);
-  const indexOfLastClass = currentPage * classesPerPage;
-  const indexOfFirstClass = indexOfLastClass - classesPerPage;
-  const currentClasses = allClasses.slice(indexOfFirstClass, indexOfLastClass);
+  // 2. Logic Fetch Data
+  const fetchClasses = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const response = await academicService.getMyClasses(currentPage, classesPerPage);
+      
+      // Nếu có dữ liệu từ API
+      if (response && response.data) {
+        setClasses(response.data);
+        setTotal(response.total);
+      } else {
+        // Fallback dùng mock data nếu API trống
+        setClasses(mockClasses);
+        setTotal(mockClasses.length);
+      }
+    } catch (error) {
+      console.error("Lỗi khi tải danh sách lớp học, sử dụng mock data:", error);
+      setClasses(mockClasses);
+      setTotal(mockClasses.length);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [currentPage]);
+
+  useEffect(() => {
+    fetchClasses();
+  }, [fetchClasses]);
+
+  // 3. Logic Phân trang
+  const totalPages = Math.ceil(total / classesPerPage);
+  const startIdx = (currentPage - 1) * classesPerPage + 1;
+  const endIdx = Math.min(currentPage * classesPerPage, total);
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-8 relative">
+      {/* Loading Overlay */}
+      {isLoading && (
+        <div className="absolute inset-0 bg-white/40 backdrop-blur-[1px] z-10 flex items-center justify-center min-h-[400px]">
+          <Loader2 className="animate-spin text-indigo-600" size={40} />
+        </div>
+      )}
+
       {/* Grid Danh sách lớp */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {currentClasses.map((cls) => (
+        {classes.map((cls) => (
           <div 
             key={cls.id}
-            onClick={() => onSelectClass(cls.name)}
+            onClick={() => onSelectClass(Number(cls.id), cls.class_name)}
             className="bg-white p-6 rounded-xl border border-gray-100 shadow-sm hover:shadow-md hover:border-indigo-300 transition-all cursor-pointer group flex flex-col justify-between"
           >
             <div>
@@ -58,65 +83,68 @@ const ClassList: React.FC<Props> = ({ onSelectClass }) => {
                   <BookOpen size={24} />
                 </div>
                 <span className="text-[10px] font-bold uppercase tracking-wider bg-green-100 text-green-700 px-2 py-1 rounded">
-                  {cls.status === 'active' ? 'Đang hoạt động' : 'Đã kết thúc'}
+                  {cls.status === 'archived' ? 'Đã kết thúc' : 'Đang hoạt động'}
                 </span>
               </div>
-              <h3 className="text-xl font-bold text-gray-800 mb-1">Lớp {cls.name}</h3>
-              <p className="text-gray-500 text-sm mb-4">Môn: {cls.subject}</p>
+              <h3 className="text-xl font-bold text-gray-800 mb-1">Lớp {cls.class_name}</h3>
+              <p className="text-gray-500 text-sm mb-4 font-medium">Khối: {cls.grade_level}</p>
             </div>
 
             <div className="flex items-center justify-between pt-4 border-t border-gray-50 text-sm text-gray-600">
               <div className="flex items-center gap-1 font-medium text-gray-700">
                 <Users size={16} className="text-gray-400" />
-                <span>{cls.studentCount} Học sinh</span>
+                <span>Chi tiết học sinh</span>
               </div>
               <div className="flex items-center text-indigo-600 font-bold group-hover:translate-x-1 transition-transform">
-                Chi tiết <ChevronRight size={16} />
+                Vào lớp <ChevronRight size={16} />
               </div>
             </div>
           </div>
         ))}
       </div>
 
-      {/* 3. Pagination UI */}
-      <div className="flex items-center justify-between bg-white px-6 py-4 rounded-xl border border-gray-100 shadow-sm">
-        <p className="text-sm text-gray-500">
-          Hiển thị <span className="font-semibold text-gray-800">{indexOfFirstClass + 1}-{Math.min(indexOfLastClass, allClasses.length)}</span> trên <span className="font-semibold text-gray-800">{allClasses.length}</span> lớp học
-        </p>
-        
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))}
-            disabled={currentPage === 1}
-            className="p-2 border border-gray-200 rounded-lg hover:bg-gray-50 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-          >
-            <ChevronLeft size={20} />
-          </button>
-
-          {/* Hiển thị số trang */}
-          {[...Array(totalPages)].map((_, index) => (
+      {/* 4. Pagination UI */}
+      {total > 0 && (
+        <div className="flex items-center justify-between bg-white px-6 py-4 rounded-xl border border-gray-100 shadow-sm">
+          <p className="text-sm text-gray-500">
+            Hiển thị <span className="font-semibold text-gray-800">{startIdx}-{endIdx}</span> trên <span className="font-semibold text-gray-800">{total}</span> lớp học
+          </p>
+          
+          <div className="flex items-center gap-2">
             <button
-              key={index + 1}
-              onClick={() => setCurrentPage(index + 1)}
-              className={`w-10 h-10 text-sm font-bold rounded-lg transition-colors ${
-                currentPage === index + 1
-                  ? 'bg-indigo-600 text-white shadow-md shadow-indigo-200'
-                  : 'text-gray-600 hover:bg-gray-100'
-              }`}
+              onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))}
+              disabled={currentPage === 1 || isLoading}
+              className="p-2 border border-gray-200 rounded-lg hover:bg-gray-50 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
             >
-              {index + 1}
+              <ChevronLeft size={20} />
             </button>
-          ))}
 
-          <button
-            onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))}
-            disabled={currentPage === totalPages}
-            className="p-2 border border-gray-200 rounded-lg hover:bg-gray-50 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-          >
-            <ChevronRight size={20} />
-          </button>
+            {/* Hiển thị số trang */}
+            {[...Array(totalPages)].map((_, index) => (
+              <button
+                key={index + 1}
+                onClick={() => setCurrentPage(index + 1)}
+                disabled={isLoading}
+                className={`w-10 h-10 text-sm font-bold rounded-lg transition-colors ${
+                  currentPage === index + 1
+                    ? 'bg-indigo-600 text-white shadow-md shadow-indigo-200'
+                    : 'text-gray-600 hover:bg-gray-100'
+                }`}
+              >
+                {index + 1}
+              </button>
+            ))}
+
+            <button
+              onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))}
+              disabled={currentPage === totalPages || isLoading}
+              className="p-2 border border-gray-200 rounded-lg hover:bg-gray-50 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+            >
+              <ChevronRight size={20} />
+            </button>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 };

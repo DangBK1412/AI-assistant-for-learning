@@ -18,6 +18,9 @@ type AcademicRepository interface {
 	AssignStudentToClass(studentID uint, classID uint) error
 	AssignStudentsToClassBulk(enrollments []models.ClassEnrollment) error
 	GetStudentGradeByID(studentID uint) (uint, error)
+	GetClassesByTeacher(teacherID uint, page, pageSize int, semesterID uint) ([]models.Class, int64, error)
+	GetStudentsByClassID(classID uint, page, pageSize int) ([]models.User, int64, error)
+	GetActiveSemester() (*models.Semester, error)
 
 	// WithTransaction(fn func(tx *gorm.DB) error) error
 	NewWithDB(tx *gorm.DB) *Repository
@@ -122,4 +125,60 @@ func (r *Repository) GetStudentGradeByID(studentID uint) (uint, error) {
 	}
 
 	return gradeLevel, nil
+}
+
+func FilterByTeacherAndSemester(teacherID uint, semesterID uint) func(db *gorm.DB) *gorm.DB {
+	return func(db *gorm.DB) *gorm.DB {
+		query := db.Where("teacher_id = ?", teacherID)
+		if semesterID > 0 {
+			query = query.Where("semester_id = ?", semesterID)
+		}
+		return query
+	}
+}
+
+func (r *Repository) GetClassesByTeacher(teacherID uint, page, pageSize int, semesterID uint) ([]models.Class, int64, error) {
+	// Sử dụng GetWithScopes từ BaseRepository để tận dụng logic phân trang và đếm tổng bản ghi
+	return r.Classes.GetWithScopes(
+		page,
+		pageSize,
+		FilterByTeacherAndSemester(teacherID, semesterID),
+	)
+}
+
+func FilterByClassID(classID uint) func(db *gorm.DB) *gorm.DB {
+	return func(db *gorm.DB) *gorm.DB {
+		return db.Model(&models.User{}).
+			// Join thông qua bảng trung gian ClassEnrollment
+			Joins("JOIN class_enrollments ON class_enrollments.student_id = users.id").
+			// Lọc theo ClassID
+			Where("class_enrollments.class_id = ?", classID)
+	}
+}
+
+func (r *Repository) GetStudentsByClassID(classID uint, page, pageSize int) ([]models.User, int64, error) {
+	var students []models.User
+	var total int64
+
+	userRepo := repository.NewBaseRepository[models.User](r.db)
+
+	students, total, err := userRepo.GetWithScopes(
+		page,
+		pageSize,
+		FilterByClassID(classID),
+	)
+
+	return students, total, err
+}
+
+func (r *Repository) GetActiveSemester() (*models.Semester, error) {
+	var semester models.Semester
+	err := r.db.Where("is_active = ?", true).First(&semester).Error
+	if err != nil {
+		if err == gorm.ErrRecordNotFound {
+			return nil, fmt.Errorf("no active semester found")
+		}
+		return nil, err
+	}
+	return &semester, nil
 }

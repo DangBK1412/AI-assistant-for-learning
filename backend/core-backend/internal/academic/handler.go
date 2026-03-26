@@ -34,21 +34,41 @@ func (h *Handler) GetClassroomByID(c *gin.Context) {
 	c.JSON(http.StatusOK, classroom)
 }
 
-// POST /academic/classrooms
+// POST /api/v1/academic/classrooms
 func (h *Handler) CreateClassroom(c *gin.Context) {
-	var classroom models.Class
-	if err := c.ShouldBindJSON(&classroom); err != nil {
-		c.Error(err)
-		c.AbortWithStatus(http.StatusBadRequest)
+	var input CreateClassroomInput
+
+	if err := c.ShouldBindJSON(&input); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Dữ liệu không hợp lệ: " + err.Error()})
 		return
 	}
 
-	if err := h.svc.CreateClassroom(&classroom); err != nil {
-		c.Error(err)
-		c.Abort() // Middleware sẽ tự bắt lỗi này và trả về 500
+	uid, exists := c.Get("userID")
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Không tìm thấy thông tin xác thực"})
 		return
 	}
-	c.JSON(http.StatusCreated, gin.H{"success": "Classroom Created"})
+
+	teacherID := uid.(uint)
+
+	classroom := models.Class{
+		ClassName:  input.ClassName,
+		GradeLevel: input.GradeLevel,
+		TeacherID:  &teacherID,
+	}
+
+	if err := h.svc.CreateClassroom(&classroom); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusCreated, gin.H{
+		"message": "Tạo lớp học thành công",
+		"data": gin.H{
+			"id":        classroom.ID,
+			"className": classroom.ClassName,
+		},
+	})
 }
 
 // POST /academic/semesters
@@ -88,5 +108,56 @@ func (h *Handler) GetStudentGradeByStudentID(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"student_id":  uint(val),
 		"grade_level": grade,
+	})
+}
+
+// GET /academic/teacher/classes
+func (h *Handler) GetMyClasses(c *gin.Context) {
+	teacherID := c.GetUint("userID")
+
+	// Parse query params
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "10"))
+	semesterID, _ := strconv.ParseUint(c.Query("semester_id"), 10, 32)
+
+	classes, total, err := h.svc.GetTeacherClasses(teacherID, page, pageSize, uint(semesterID))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Không thể lấy danh sách lớp học"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"data":     classes,
+		"total":    total,
+		"page":     page,
+		"pageSize": pageSize,
+	})
+}
+
+// GET /academic/classrooms/:id/students
+// EXAMPLE: /academic/classrooms/1/students?page=1&pageSize=10
+func (h *Handler) GetStudentsInClass(c *gin.Context) {
+	// 1. Parse Class ID từ URL
+	classIDStr := c.Param("id")
+	classID, err := strconv.ParseUint(classIDStr, 10, 32)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "ID lớp học không hợp lệ"})
+		return
+	}
+
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "10"))
+
+	students, total, err := h.svc.GetStudentsByClass(uint(classID), page, pageSize)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Không thể lấy danh sách học sinh"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"data":     students,
+		"total":    total,
+		"page":     page,
+		"pageSize": pageSize,
 	})
 }

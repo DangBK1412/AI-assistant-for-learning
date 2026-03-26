@@ -26,9 +26,11 @@ type AuthService interface {
 	ProcessBulkToCSV(file io.Reader, classID uint, creatorRole string) (*bytes.Buffer, error)
 	ProcessBulkToExcel(file io.Reader, classID uint, creatorRole string) (*bytes.Buffer, error)
 
-	GetAllUsers(page, pageSize int) ([]models.User, int64, error)
-	GetAllTeachers(page, pageSize int) ([]models.User, int64, error)
-	GetAllStudents(page, pageSize int) ([]models.User, int64, error)
+	GetAllUsers(page, pageSize int) ([]UserResponse, int64, error)
+	GetAllTeachers(page, pageSize int) ([]UserResponse, int64, error)
+	GetAllStudents(page, pageSize int) ([]UserResponse, int64, error)
+
+	ToggleUserActive(userID uint) error
 }
 
 type Service struct {
@@ -83,6 +85,10 @@ func (s *Service) Login(username, password string) (string, error) {
 	user, err := s.repo.GetUserByUsername(username)
 	if err != nil {
 		return "", errors.New("invalid username or password")
+	}
+
+	if !user.IsActive {
+		return "", errors.New("tài khoản của bạn đã bị khóa. Vui lòng liên hệ quản trị viên.")
 	}
 
 	err = bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password))
@@ -150,23 +156,32 @@ func (s *Service) ProcessBulkToCSV(file io.Reader, classID uint, creatorRole str
 
 	hashed, _ := bcrypt.GenerateFromPassword([]byte("123456"), bcrypt.DefaultCost)
 	var students []*models.User
+
 	for i, row := range records {
-		if i == 0 || len(row) < 1 {
+		// Bỏ qua header (dòng 0) và kiểm tra dòng phải có ít nhất 2 cột
+		if i == 0 || len(row) < 2 {
 			continue
 		}
-		email := row[0]
+
+		email := strings.TrimSpace(row[0])
+		fullname := strings.TrimSpace(row[1]) // Lấy cột thứ 2 làm Fullname
+
+		if email == "" {
+			continue
+		}
+
 		students = append(students, &models.User{
 			Username:     strings.Split(email, "@")[0],
 			Email:        email,
-			Fullname:     strings.Split(email, "@")[0],
+			Fullname:     fullname, // Sử dụng giá trị từ file CSV
 			Role:         "student",
 			PasswordHash: string(hashed),
+			IsActive:     true, // Đảm bảo tài khoản mới luôn active
 		})
 	}
 
 	err = s.repo.WithTransaction(func(tx *gorm.DB) error {
 		txAuthRepo := s.repo.NewWithDB(tx)
-
 		if err := txAuthRepo.CreateUsers(students); err != nil {
 			return err
 		}
@@ -178,7 +193,6 @@ func (s *Service) ProcessBulkToCSV(file io.Reader, classID uint, creatorRole str
 				ClassID:   classID,
 			}
 		}
-
 		return s.academicService.AssignStudentsToClassBulkWithTx(tx, enrollments)
 	})
 
@@ -213,25 +227,30 @@ func (s *Service) ProcessBulkToExcel(file io.Reader, classID uint, creatorRole s
 	var students []*models.User
 
 	for i, row := range rows {
-		if i == 0 || len(row) < 1 {
+		// Bỏ qua header và kiểm tra số cột
+		if i == 0 || len(row) < 2 {
 			continue
 		}
-		email := row[0]
-		username := strings.Split(email, "@")[0]
+
+		email := strings.TrimSpace(row[0])
+		fullname := strings.TrimSpace(row[1]) // Lấy cột thứ 2 làm Fullname
+
+		if email == "" {
+			continue
+		}
 
 		students = append(students, &models.User{
-			Username:     username,
+			Username:     strings.Split(email, "@")[0],
 			Email:        email,
-			Fullname:     username,
+			Fullname:     fullname, // Sử dụng giá trị từ file Excel
 			Role:         "student",
 			PasswordHash: string(hashed),
+			IsActive:     true,
 		})
 	}
 
 	err = s.repo.WithTransaction(func(tx *gorm.DB) error {
-		// create temp repo for transaction
 		txAuthRepo := s.repo.NewWithDB(tx)
-
 		if err := txAuthRepo.CreateUsers(students); err != nil {
 			return err
 		}
@@ -243,7 +262,6 @@ func (s *Service) ProcessBulkToExcel(file io.Reader, classID uint, creatorRole s
 				ClassID:   classID,
 			}
 		}
-
 		return s.academicService.AssignStudentsToClassBulkWithTx(tx, enrollments)
 	})
 
@@ -321,14 +339,55 @@ func (s *Service) generateResultExcel(rows [][]string) (*bytes.Buffer, error) {
 	return outF.WriteToBuffer()
 }
 
-func (s *Service) GetAllUsers(page, pageSize int) ([]models.User, int64, error) {
-	return s.repo.GetUsersByRole("", page, pageSize)
+func (s *Service) GetAllUsers(page, pageSize int) ([]UserResponse, int64, error) {
+	// 1. Gọi Repository để lấy dữ liệu thô từ DB
+	users, total, err := s.repo.GetUsersByRole("", page, pageSize)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	resp := make([]UserResponse, 0)
+	for _, u := range users {
+		resp = append(resp, ToUserResponse(u))
+	}
+
+	return resp, total, nil
 }
 
-func (s *Service) GetAllTeachers(page, pageSize int) ([]models.User, int64, error) {
-	return s.repo.GetUsersByRole("teacher", page, pageSize)
+func (s *Service) GetAllTeachers(page, pageSize int) ([]UserResponse, int64, error) {
+	users, total, err := s.repo.GetUsersByRole("teacher", page, pageSize)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	resp := make([]UserResponse, 0)
+	for _, u := range users {
+		resp = append(resp, ToUserResponse(u))
+	}
+	return resp, total, nil
 }
 
-func (s *Service) GetAllStudents(page, pageSize int) ([]models.User, int64, error) {
-	return s.repo.GetUsersByRole("student", page, pageSize)
+func (s *Service) GetAllStudents(page, pageSize int) ([]UserResponse, int64, error) {
+	users, total, err := s.repo.GetUsersByRole("student", page, pageSize)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	resp := make([]UserResponse, 0)
+	for _, u := range users {
+		resp = append(resp, ToUserResponse(u))
+	}
+
+	return resp, total, nil
+}
+
+func (s *Service) ToggleUserActive(userID uint) error {
+	user, err := s.repo.GetUserByID(userID)
+	if err != nil {
+		return err
+	}
+
+	newStatus := !user.IsActive
+	// Gọi repo với 2 tham số đúng như implementation bên dưới
+	return s.repo.ToggleUserStatus(userID, newStatus)
 }

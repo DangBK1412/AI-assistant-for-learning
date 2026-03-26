@@ -6,7 +6,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// use for unit test
 type AuthRepository interface {
 	GetUserByID(userID uint) (*models.User, error)
 	GetUserByUsername(username string) (*models.User, error)
@@ -18,6 +17,7 @@ type AuthRepository interface {
 	NewWithDB(tx *gorm.DB) *Repository
 
 	GetUsersByRole(role string, page, pageSize int) ([]models.User, int64, error)
+	ToggleUserStatus(userID uint, isActive bool) error
 }
 
 type Repository struct {
@@ -83,4 +83,10 @@ func FilterByRole(role string) func(db *gorm.DB) *gorm.DB {
 
 func (r *Repository) GetUsersByRole(role string, page, pageSize int) ([]models.User, int64, error) {
 	return r.Users.GetWithScopes(page, pageSize, FilterByRole(role))
+}
+
+func (r *Repository) ToggleUserStatus(userID uint, isActive bool) error {
+    return r.db.Model(&models.User{}).
+        Where("id = ?", userID).
+        Update("is_active", isActive).Error
 }

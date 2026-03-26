@@ -5,29 +5,65 @@ export interface StudentGradeResponse {
   grade_level: number;
 }
 
+export interface Student {
+  id: number | string;
+  full_name: string;
+  email: string;
+  role: string;
+  // Các field khác từ model User của bạn
+}
+
+export interface PaginatedResponse<T> {
+  data: T[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export interface CreateClassroomDTO {
+  className: string;
+  gradeLevel: number;
+}
+
 export interface Classroom {
   id: number;
   class_name: string;
-  grade: number;
+  grade_level: number;
   teacher_id?: number;
   semester_id: number;
 }
 
 export const academicService = {
+  getStudentsByClass: async (classId: number, page = 1, pageSize = 10): Promise<PaginatedResponse<Student>> => {
+    const response = await api.get<PaginatedResponse<Student>>(
+      `/academic/classrooms/${classId}/students`, 
+      { params: { page, pageSize } }
+    );
+    return response.data;
+  },
+
   getStudentGrade: async (studentId: number): Promise<StudentGradeResponse> => {
     const response = await api.get<StudentGradeResponse>(`/academic/students/${studentId}`);
     return response.data;
   },
 
-  // need update
+  getMyClasses: async (page = 1, pageSize = 10, semesterId?: number): Promise<PaginatedResponse<any>> => {
+    const response = await api.get<PaginatedResponse<any>>(`/academic/classrooms`, {
+      params: { page, pageSize, semester_id: semesterId }
+    });
+    return response.data;
+  },
+
   getClassroom: async (classId: number): Promise<Classroom> => {
     const response = await api.get<Classroom>(`/academic/classrooms/${classId}`);
     return response.data;
   },
 
-  // need update
-  createClassroom: async (data: Partial<Classroom>): Promise<{ success: string }> => {
-    const response = await api.post<{ success: string }>('/academic/classrooms', data);
+  createClassroom: async (data: CreateClassroomDTO): Promise<{ message: string; data: Classroom }> => {
+    const response = await api.post<{ message: string; data: Classroom }>(
+      '/academic/classrooms', 
+      data
+    );
     return response.data;
   }
 };
