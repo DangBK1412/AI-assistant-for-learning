@@ -1,0 +1,45 @@
+name: CI/CD Pipeline for Math Assistant
+
+on:
+  push:
+    branches: [ "main" ] # Hoặc "master" tùy theo nhánh chính của bạn
+  pull_request:
+    branches: [ "main" ]
+
+jobs:
+  build-and-run:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Run Docker Compose
+        # Đây là nơi kết nối GitHub Secrets với môi trường của Docker
+        env:
+          VITE_BACKEND_API_URL: ${{ secrets.VITE_BACKEND_API_URL }}
+          DB_USER: ${{ secrets.DB_USER }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          DB_PORT: ${{ secrets.DB_PORT }}
+          DB_SSLMODE: ${{ secrets.DB_SSLMODE }}
+          AI_SERVICE_URL: ${{ secrets.AI_SERVICE_URL }}
+          AI_INTERNAL_SERVICE_KEY: ${{ secrets.AI_INTERNAL_SERVICE_KEY }}
+        run: |
+          # Kiểm tra xem Docker Compose có nhận diện được các biến không (log sẽ hiện ***)
+          echo "Deploying with DB_USER: $DB_USER"
+          
+          # Chạy Docker Compose
+          docker compose up -d
+
+      - name: Check Container Status
+        run: |
+          sleep 15 # Đợi các service (DB, Backend) khởi động hoàn tất
+          docker compose ps
+          
+      - name: View Logs on Failure
+        if: failure() # Chỉ chạy bước này nếu các bước trên bị lỗi
+        run: docker compose logs
