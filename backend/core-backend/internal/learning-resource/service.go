@@ -42,8 +42,9 @@ func (s *Service) Upload(dto UploadDocument, creatorRole string) (uint, error) {
 		return 0, errors.New("permission denied")
 	}
 
-	if dto.FileHeader.Size > 10<<20 {
-		return 0, errors.New("file too large (max 10MB)")
+	// 50 << 20 tương đương với 50 * 1024 * 1024 bytes (50MB)
+	if dto.FileHeader.Size > 50<<20 {
+		return 0, errors.New("file too large (max 50MB)")
 	}
 
 	// --- Read buffer để detect MIME ---

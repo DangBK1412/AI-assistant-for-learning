@@ -65,15 +65,20 @@ func (r *Repository) GetSemesterByID(semesterID uint) (*models.Semester, error) 
 
 func (r *Repository) CreateSemester(semester *models.Semester) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
-		if semester.IsActive {
-			// Deactivate other semester
-			if err := tx.Model(&models.Semester{}).
-				Where("is_active = ?", true).
-				Update("is_active", false).Error; err != nil {
-				return err
-			}
+		// Bước 1: Hủy kích hoạt TẤT CẢ các học kỳ đang active trước đó
+		// Sử dụng .Where("1 = 1") hoặc không điều kiện để đảm bảo dọn sạch
+		if err := tx.Model(&models.Semester{}).
+			Where("is_active = ?", true).
+			Update("is_active", false).Error; err != nil {
+			return fmt.Errorf("lỗi khi hủy kích hoạt học kỳ cũ: %w", err)
 		}
-		return tx.Create(semester).Error
+
+		// Bước 2: Tạo học kỳ mới (đã được Service set IsActive = true)
+		if err := tx.Create(semester).Error; err != nil {
+			return fmt.Errorf("lỗi khi tạo học kỳ mới: %w", err)
+		}
+
+		return nil
 	})
 }
 

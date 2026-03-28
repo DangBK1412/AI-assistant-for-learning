@@ -42,6 +42,36 @@ type ClassResponse struct {
 	IsActive     bool   `json:"is_active"`
 }
 
+type CreateSemesterInput struct {
+	AcademicYear string `json:"academic_year" binding:"required"`
+	Term         int    `json:"term" binding:"required,min=1,max=2"`
+	// Cho phép gửi string từ frontend, service sẽ parse sau
+	StartDate string `json:"start_date"`
+	EndDate   string `json:"end_date"`
+}
+
+type SemesterResponse struct {
+	ID           uint      `json:"id"`
+	Year         string    `json:"academic_year"` // Tên cột trong DB là academic_year
+	Term         int       `json:"term"`
+	SemesterName string    `json:"semester_name"` // Hiển thị: "2025-2026 - Kỳ 1"
+	IsActive     bool      `json:"is_active"`
+	StartDate    time.Time `json:"start_date"`
+	EndDate      time.Time `json:"end_date"`
+}
+
+func ToSemesterResponse(s models.Semester) SemesterResponse {
+	return SemesterResponse{
+		ID:           s.ID,
+		Year:         s.Year,
+		Term:         s.Term,
+		SemesterName: fmt.Sprintf("%s - Kỳ %d", s.Year, s.Term),
+		IsActive:     s.IsActive,
+		StartDate:    s.StartDate,
+		EndDate:      s.EndDate,
+	}
+}
+
 func ToStudentListResponse(c models.User) StudentListResponse {
 	resp := StudentListResponse{
 		ID:       c.ID,

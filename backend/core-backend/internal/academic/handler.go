@@ -73,11 +73,17 @@ func (h *Handler) CreateClassroom(c *gin.Context) {
 
 // POST /academic/semesters
 func (h *Handler) CreateSemester(c *gin.Context) {
-	var semester models.Semester
-	if err := c.ShouldBindJSON(&semester); err != nil {
+	var input CreateSemesterInput
+	if err := c.ShouldBindJSON(&input); err != nil {
 		c.Error(err)
 		c.AbortWithStatus(http.StatusBadRequest)
 		return
+	}
+
+	semester := models.Semester{
+		Year:     input.AcademicYear, // Map "AcademicYear" của DTO vào "Year" của Model
+		Term:     input.Term,
+		IsActive: true,
 	}
 
 	if err := h.svc.CreateSemester(&semester); err != nil {

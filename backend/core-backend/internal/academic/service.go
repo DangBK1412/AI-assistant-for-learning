@@ -21,7 +21,7 @@ type AcademicService interface {
 	GetStudentGradeByStudentID(studentID uint) (uint, error)
 	GetTeacherClasses(teacherID uint, page, pageSize int, semesterID uint) ([]ClassResponse, int64, error)
 	GetStudentsByClass(classID uint, page, pageSize int) ([]StudentListResponse, int64, error)
-	GetCurrentSemester() (*models.Semester, error)
+	GetCurrentSemester() (*SemesterResponse, error)
 }
 
 type Service struct {
@@ -67,6 +67,8 @@ func (s *Service) CreateClassroom(classroom *models.Class) error {
 }
 
 func (s *Service) CreateSemester(semester *models.Semester) error {
+	// default new semester is active
+	semester.IsActive = true
 
 	if semester.StartDate.IsZero() {
 		// default start date is now
@@ -131,10 +133,19 @@ func (s *Service) GetStudentsByClass(classID uint, page, pageSize int) ([]Studen
 	return resp, total, nil
 }
 
-func (s *Service) GetCurrentSemester() (*models.Semester, error) {
+func (s *Service) GetCurrentSemester() (*SemesterResponse, error) {
 	semester, err := s.repo.GetActiveSemester()
 	if err != nil {
 		return nil, err
 	}
-	return semester, nil
+
+	// Nếu không tìm thấy học kỳ hoạt động (semester là nil)
+	if semester == nil {
+		return nil, fmt.Errorf("không tìm thấy học kỳ đang hoạt động")
+	}
+
+	// Chuyển đổi Model sang DTO
+	resp := ToSemesterResponse(*semester)
+
+	return &resp, nil
 }

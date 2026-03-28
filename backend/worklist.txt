@@ -26,5 +26,11 @@ Cấu trúc frontend: dự kiến sử dụng react
 + handler can only call service not other handler
 + input data must throught dto
 
-# fix knowledge base và learning rsc
-# require workspace more than 2GB
+# ĐƯỜNG DẪN TESSERACT
+pytesseract.pytesseract.tesseract_cmd = r'C:\Program Files\Tesseract-OCR\tesseract.exe'
+
+# Đường dẫn bert model
+MODEL_LOCAL_PATH = r"C:\AI_Models\vietnamese-sbert"
+
+###### TODO ####
+# continue connect backend to frontend

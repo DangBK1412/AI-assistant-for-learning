@@ -2,14 +2,18 @@ import api from './api';
 
 export interface Semester {
   id: number;
-  name: string;
+  academic_year: string;
+  term: number;           // 1 hoặc 2
+  semester_name: string;  // Chuỗi đã format sẵn: "2025-2026 - Kỳ 1"
   start_date: string;
   end_date: string;
   is_active: boolean;
+  created_at?: string;
 }
 
 export interface CreateSemesterRequest {
-  name: string;
+  academic_year: string;
+  term: number;
   start_date: string;
   end_date: string;
   is_active?: boolean;
@@ -50,12 +54,13 @@ export interface Classroom {
 
 export const academicService = {
   getCurrentSemester: async (): Promise<Semester> => {
+    // Lưu ý: Endpoint này trả về object Semester trực tiếp từ DTO SemesterResponse
     const response = await api.get<Semester>("/academic/semesters/active-semester");
     return response.data;
   },
 
-  createSemester: async (data: CreateSemesterRequest): Promise<{ success: string }> => {
-    const response = await api.post("/academic/semesters", data);
+  createSemester: async (data: CreateSemesterRequest): Promise<{ message: string; data: Semester }> => {
+    const response = await api.post<{ message: string; data: Semester }>("/academic/semesters", data);
     return response.data;
   },
 

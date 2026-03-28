@@ -24,3 +24,6 @@ docker compose run --rm tester ./... -short
 
 (integration test)
 docker compose --profile test run --rm tester ./tests/integration/...
+
+# ai-service celery background task run command
+celery -A tasks worker --loglevel=info -P solo

@@ -40,4 +40,4 @@ def test_query(question):
                 print(f"\n[{i+1}] (Độ khớp: {score:.4f}):\n{content[:200]}...")
 
 if __name__ == "__main__":
-    test_query("Thứ tự thực hiện các phép tính như thế nào?")
+    test_query("Tập hợp là gì ?")

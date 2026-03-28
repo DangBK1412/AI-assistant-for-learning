@@ -6,11 +6,11 @@ import (
 
 type Semester struct {
 	ID        uint      `gorm:"primaryKey"`
-	Year      string    `gorm:"column:academic_year"` // 2025-2026
-	Term      int       `gorm:"column:term"`          // 1, 2
-	IsActive  bool      `gorm:"column:is_active"`
-	StartDate time.Time `gorm:"column:start_date"`
-	EndDate   time.Time `gorm:"column:end_date"`
+	Year      string    `gorm:"column:academic_year" json:"academic_year"` // 2025-2026
+	Term      int       `gorm:"column:term"`                               // 1, 2
+	IsActive  bool      `gorm:"column:is_active;default:true" json:"is_active"`
+	StartDate time.Time `gorm:"column:start_date" json:"start_date"`
+	EndDate   time.Time `gorm:"column:end_date" json:"end_date"`
 	CreatedAt time.Time `gorm:"default:CURRENT_TIMESTAMP"`
 	UpdatedAt time.Time `gorm:"default:CURRENT_TIMESTAMP"`
 }
@@ -18,7 +18,7 @@ type Semester struct {
 type Class struct {
 	ID         uint   `gorm:"primaryKey"`
 	ClassName  string `gorm:"type:varchar(50);not null"`
-	GradeLevel uint    `gorm:"column:grade_level"`
+	GradeLevel uint   `gorm:"column:grade_level"`
 
 	TeacherID *uint `gorm:"column:teacher_id;index"`
 	Teacher   *User `gorm:"foreignKey:TeacherID;constraint:OnDelete:SET NULL"`

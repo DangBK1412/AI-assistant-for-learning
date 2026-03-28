@@ -3,6 +3,9 @@ import re
 import torch
 import fitz  # PyMuPDF
 import psycopg
+import pytesseract
+import io
+from PIL import Image
 from pathlib import Path
 from dotenv import load_dotenv
 from celery import Celery
@@ -10,13 +13,20 @@ from pgvector.psycopg import register_vector
 from sentence_transformers import SentenceTransformer
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
-# --- 0. Tự động tìm và nạp File .env từ thư mục gốc ---
+# --- 0. Cấu hình Đường dẫn & Môi trường ---
 current_dir = Path(__file__).resolve().parent
-# Đi ngược lên 2 cấp từ backend/ai-service để tới gốc D:/DACNTT/
 root_dir = current_dir.parent.parent
 env_path = root_dir / '.env'
 
+# ĐƯỜNG DẪN TESSERACT (Đã cài ở bước trước)
+pytesseract.pytesseract.tesseract_cmd = r'C:\Program Files\Tesseract-OCR\tesseract.exe'
+
+if env_path.exists():
+    load_dotenv(dotenv_path=env_path)
+    print(f"--- [OK] Environment loaded from: {env_path} ---")
+
 def clean_text(text):
+    if not text: return ""
     # 1. Loại bỏ link website
     text = re.sub(r'www\.\S+|http\S+', '', text)
     # 2. Loại bỏ các dòng "Trang X"
@@ -25,139 +35,122 @@ def clean_text(text):
     text = re.sub(r'\s+', ' ', text).strip()
     return text
 
-if env_path.exists():
-    load_dotenv(dotenv_path=env_path)
-    print(f"--- [OK] Environment loaded from: {env_path} ---")
-else:
-    print(f"--- [WARNING] .env not found at {env_path}. Using system variables. ---")
-
 # --- 1. Cấu hình Celery ---
-# Lấy URL từ .env (Docker: redis://redis:6379/0 | Local: redis://localhost:6379/0)
 CELERY_BROKER = os.getenv("CELERY_BROKER_URL", "redis://localhost:6379/0")
 MODEL_LOCAL_PATH = r"C:\AI_Models\vietnamese-sbert"
 
 app = Celery("ai_tasks", broker=CELERY_BROKER)
 app.conf.update(
     broker_connection_retry_on_startup=True,
-    task_serializer='json',
-    accept_content=['json'],
-    result_serializer='json',
-    timezone='Asia/Ho_Chi_Minh',
-    enable_utc=True,
-    # Chỉ lấy 1 task mỗi lần để tránh tràn VRAM RTX 2050
-    worker_prefetch_multiplier=1 
+    worker_prefetch_multiplier=1 # Quan trọng cho RTX 2050
 )
 
-# Biến global để giữ model trong RAM, tránh load lại mỗi lần chạy task
 model_instance = None
 
 def get_model():
     global model_instance
     if model_instance is None:
-        # Ép buộc chạy Offline để tránh treo khi không có internet
         os.environ['TRANSFORMERS_OFFLINE'] = "1"
-        os.environ['HF_DATASETS_OFFLINE'] = "1"
-        
-        # Kiểm tra phần cứng
         is_cuda = torch.cuda.is_available()
-        force_cpu = os.getenv("FORCE_CPU", "false").lower() == "true"
-        device = "cuda" if (is_cuda and not force_cpu) else "cpu"
+        device = "cuda" if is_cuda else "cpu"
         
-        print(f"--- [START] Initializing Model: {MODEL_LOCAL_PATH} ---")
-        print(f"--- [DEVICE] Using: {device.upper()} ---")
-        
+        print(f"--- [START] Initializing Model on {device.upper()} ---")
         try:
-            # Load model (Torch 2.6 sẽ tự động xử lý an toàn file .bin)
             model_instance = SentenceTransformer(MODEL_LOCAL_PATH, device=device)
-            
             if device == "cuda":
-                print(f"--- [GPU] Active: {torch.cuda.get_device_name(0)} ---")
-                # Tối ưu cho RTX 2050 (FP16 giúp tiết kiệm ~50% VRAM)
-                model_instance.half() 
-                
+                model_instance.half() # Tiết kiệm VRAM cho RTX 2050
             print("--- [SUCCESS] AI Model is ready ---")
         except Exception as e:
             print(f"!!! [CRITICAL] Failed to load model: {e}")
             raise e
-            
     return model_instance
 
+# --- 2. Task xử lý PDF chính ---
 @app.task(name="tasks.process_pdf", bind=True, max_retries=2)
 def process_pdf(self, doc_id, file_path):
     model = get_model()
     db_url = os.getenv("VECTOR_DB_URL")
     
-    # 1. Xử lý Path Mismatch (Docker vs Windows)
+    # Xử lý Path Mismatch (Windows/Docker)
     if file_path.startswith("/app/uploads/"):
         file_name = os.path.basename(file_path)
-        base_windows_path = r"D:\DACNTT\backend\core-backend\uploads"
-        file_path = os.path.join(base_windows_path, file_name)
-
-    if not db_url:
-        print("!!! Error: VECTOR_DB_URL not found")
-        return False
+        file_path = os.path.join(r"D:\DACNTT\backend\core-backend\uploads", file_name)
 
     try:
         if not os.path.exists(file_path):
             raise FileNotFoundError(f"PDF file not found at: {file_path}")
 
+        full_text = ""
+        
+        # --- [BƯỚC 1: ĐỌC PDF KÈM OCR] ---
+        with fitz.open(file_path) as pdf_doc:
+            for page in pdf_doc:
+                # Thử lấy text có sẵn
+                page_text = page.get_text("text").strip()
+                
+                # Nếu trang là ảnh (không có chữ) -> Kích hoạt OCR
+                if len(page_text) < 20:
+                    print(f"--- [OCR] Đang quét ảnh trang {page.number + 1} ---")
+                    # Zoom 2x để tăng độ chính xác nhận diện chữ
+                    pix = page.get_pixmap(matrix=fitz.Matrix(2, 2))
+                    img = Image.open(io.BytesIO(pix.tobytes("png")))
+                    
+                    # 'vie+eng' để đọc cả tiếng Việt và ký hiệu toán học
+                    page_text = pytesseract.image_to_string(img, lang='vie+eng')
+                
+                full_text += page_text + "\n"
+
+        if len(full_text.strip()) < 5:
+            print(f"--- [SKIP] Doc {doc_id} thực sự không có nội dung ---")
+            return "No Content"
+
+        # --- [BƯỚC 2: CHIA NHỎ DỮ LIỆU] ---
+        text_splitter = RecursiveCharacterTextSplitter(
+            chunk_size=500, # Nhỏ hơn để RAG tìm kiếm chính xác hơn
+            chunk_overlap=80,
+            separators=["\n\n", "\n", ".", "!", "?", " ", ""]
+        )
+        raw_chunks = text_splitter.split_text(full_text)
+        cleaned_chunks = [clean_text(c) for c in raw_chunks if len(c.strip()) > 5]
+
+        # --- [BƯỚC 3: EMBEDDING & LƯU DB] ---
         with psycopg.connect(db_url) as conn:
             register_vector(conn)
             with conn.cursor() as cur:
-                # --- [STEP 1] Cập nhật trạng thái ---
+                # Cập nhật trạng thái 'processing'
                 cur.execute("UPDATE documents SET processing_status = 'processing' WHERE id = %s", (doc_id,))
                 conn.commit()
 
-                # --- [STEP 2] Đọc PDF ---
-                text = ""
-                with fitz.open(file_path) as pdf_doc:
-                    for page in pdf_doc:
-                        text += page.get_text("text") + "\n"
-
-                # --- [STEP 3] Chia nhỏ & Làm sạch dữ liệu ngay lập tức ---
-                text_splitter = RecursiveCharacterTextSplitter(
-                    chunk_size=500, # Giảm xuống 500 để context cô đọng hơn
-                    chunk_overlap=100,
-                    separators=["\n\n", "\n", ".", " ", ""]
-                )
-                raw_chunks = text_splitter.split_text(text)
-                del text 
-
-                # Làm sạch toàn bộ các đoạn text trước khi đưa vào Embedding
-                cleaned_chunks = [clean_text(c) for c in raw_chunks if len(clean_text(c)) > 10]
-                
-                if not cleaned_chunks:
-                    print(f"--- [SKIP] Doc {doc_id} has no valid text ---")
-                    return "No Content"
-
-                # --- [STEP 4] Embedding (Chỉ chạy 1 lần duy nhất) ---
-                print(f"--- [RUNNING] Embedding Doc {doc_id}: {len(cleaned_chunks)} chunks ---")
-                # RTX 2050 4GB: batch_size=16 hoặc 32 là cực đẹp
+                print(f"--- [RUNNING] Embedding {len(cleaned_chunks)} chunks ---")
                 embeddings = model.encode(cleaned_chunks, batch_size=16, show_progress_bar=True)
 
-                # --- [STEP 5] Batch Insert vào DB ---
+                # Batch Insert
                 data_to_insert = [
                     (doc_id, chunk, emb.tolist()) 
                     for chunk, emb in zip(cleaned_chunks, embeddings)
                 ]
                 
-                # Chia mẻ 200 để insert tránh treo connection
-                for i in range(0, len(data_to_insert), 200):
-                    batch = data_to_insert[i : i + 200]
+                for i in range(0, len(data_to_insert), 100):
+                    batch = data_to_insert[i : i + 100]
                     cur.executemany(
                         "INSERT INTO document_chunks (document_id, content, embedding) VALUES (%s, %s, %s)",
                         batch
                     )
 
-                # --- [STEP 6] Hoàn tất ---
+                # Hoàn tất
                 cur.execute("UPDATE documents SET processing_status = 'completed' WHERE id = %s", (doc_id,))
                 conn.commit()
-                
-                del embeddings, data_to_insert
-                
-        print(f"--- [DONE] Doc {doc_id} processed successfully ---")
+
+        print(f"--- [DONE] Doc {doc_id} processed with OCR! ---")
         return True
 
     except Exception as e:
-        # ... (phần xử lý lỗi fail status giữ nguyên như cũ của bạn)
+        print(f"!!! [ERROR] Doc {doc_id}: {str(e)}")
+        # Cập nhật status fail vào DB nếu lỗi
+        try:
+            with psycopg.connect(db_url) as conn:
+                with conn.cursor() as cur:
+                    cur.execute("UPDATE documents SET processing_status = 'failed' WHERE id = %s", (doc_id,))
+                    conn.commit()
+        except: pass
         raise self.retry(exc=e, countdown=30)
