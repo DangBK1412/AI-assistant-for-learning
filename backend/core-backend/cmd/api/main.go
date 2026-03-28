@@ -2,7 +2,9 @@ package main
 
 import (
 	"log"
+	"net/url"
 	"os"
+	"time"
 
 	"github.com/DangBK1412/backend/core-backend/configs"
 	"github.com/DangBK1412/backend/core-backend/internal/academic"
@@ -15,7 +17,8 @@ import (
 	"github.com/DangBK1412/backend/core-backend/internal/routes"
 	"github.com/DangBK1412/backend/core-backend/internal/shared/database" // posgres database
 	"github.com/DangBK1412/backend/core-backend/internal/storage"
-	"github.com/robfig/cron/v3"
+	"github.com/gocelery/gocelery"
+	"github.com/gomodule/redigo/redis"
 	"gorm.io/gorm"
 )
 
@@ -25,6 +28,9 @@ func main() {
 	if err != nil {
 		log.Fatalf("Cant load config: %v", err)
 	}
+
+	celeryClient, redisPool := initCelery(cfg.RedisURL)
+	defer redisPool.Close()
 
 	// close tokenizer on app close
 	defer cfg.AI.Tokenizer.Close()
@@ -48,7 +54,7 @@ func main() {
 	// init service
 	academicService := academic.NewService(academicRepo)
 	authService := auth.NewService(authRepo, academicService)
-	learningResourceService := learningresource.NewService(localStorage, learningResourceRepo)
+	learningResourceService := learningresource.NewService(localStorage, learningResourceRepo, celeryClient)
 	reportService := report.NewService(reportRepo)
 	chatService := chat.NewService(chatRepo, reportService, cfg.AiServiceURL, cfg.AI, localStorage)
 
@@ -75,20 +81,20 @@ func main() {
 	r.Run(":8080")
 }
 
-func startCron(db *gorm.DB) {
-	c := cron.New()
+// func startCron(db *gorm.DB) {
+// 	c := cron.New()
 
-	_, err := c.AddFunc("@daily", func() {
-		log.Println("Running daily cleanup job...")
-		database.CleanOldLogs(db, 7)
-	})
+// 	_, err := c.AddFunc("@daily", func() {
+// 		log.Println("Running daily cleanup job...")
+// 		database.CleanOldLogs(db, 7)
+// 	})
 
-	if err != nil {
-		log.Fatalf("Failed to schedule cleanup job: %v", err)
-	}
+// 	if err != nil {
+// 		log.Fatalf("Failed to schedule cleanup job: %v", err)
+// 	}
 
-	c.Start()
-}
+// 	c.Start()
+// }
 
 func runMigration(db *gorm.DB) {
 	log.Println("Running database migrations...")
@@ -108,4 +114,67 @@ func runMigration(db *gorm.DB) {
 	} else {
 		log.Println("Database migration completed successfully!")
 	}
+}
+
+// celery worker for background task
+func initCelery(redisURL string) (*gocelery.CeleryClient, *redis.Pool) {
+	// 1. Kiểm tra env và gán mặc định chuẩn cho Docker
+	if redisURL == "" {
+		redisURL = "redis://redis:6379"
+	}
+
+	// 2. Parse URL cẩn thận
+	u, err := url.Parse(redisURL)
+	if err != nil {
+		log.Fatalf("Invalid Redis URL: %v", err)
+	}
+
+	redisAddr := u.Host
+	// Nếu URL là "redis:6379" (không có redis://), u.Host sẽ trống
+	if redisAddr == "" {
+		if u.Path != "" {
+			redisAddr = u.Path // Trường hợp URL chỉ là "redis:6379"
+		} else {
+			redisAddr = "redis:6379"
+		}
+	}
+
+	log.Printf("Connecting to Redis at: %s", redisAddr)
+
+	pool := &redis.Pool{
+		MaxIdle:     10,
+		IdleTimeout: 240 * time.Second,
+		Dial: func() (redis.Conn, error) {
+			// Thêm Timeout để tránh treo
+			return redis.Dial("tcp", redisAddr, redis.DialConnectTimeout(5*time.Second))
+		},
+	}
+
+	var conn redis.Conn
+	for i := 0; i < 10; i++ {
+		conn = pool.Get()
+		_, err = conn.Do("PING")
+		if err == nil {
+			break
+		}
+		conn.Close()
+		log.Printf("Waiting for Redis... (retry %d/10)", i+1)
+		time.Sleep(2 * time.Second)
+	}
+
+	if err != nil {
+		log.Fatalf("Could not connect to Redis after retries: %v", err)
+	}
+	defer conn.Close()
+
+	broker := gocelery.NewRedisBroker(pool)
+	backend := gocelery.NewRedisBackend(pool)
+
+	client, err := gocelery.NewCeleryClient(broker, backend, 1)
+	if err != nil {
+		log.Fatalf("Failed to init Celery: %v", err)
+	}
+
+	log.Println("Celery client initialized successfully")
+	return client, pool
 }

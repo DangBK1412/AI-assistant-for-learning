@@ -16,10 +16,16 @@ import (
 )
 
 func SetupRouter(container *app.AppContainer) *gin.Engine {
-	router := gin.Default()
+	router := gin.New()
+	router.Use(gin.Recovery())
+	router.SetTrustedProxies(nil)
 
 	router.RedirectTrailingSlash = false
 	router.RedirectFixedPath = false
+
+	router.GET("/health", func(c *gin.Context) {
+		c.JSON(200, gin.H{"status": "UP"})
+	})
 
 	// Note for cors allowance to be place at top to make it work correctly
 	router.Use(cors.New(cors.Config{
@@ -117,10 +123,12 @@ func registerAcademicRoutes(routeGroup *gin.RouterGroup, service academic.Academ
 	{
 		academic_protected.GET("/classrooms/:id", handler.GetClassroomByID)
 		academic_protected.POST("/classrooms", handler.CreateClassroom)
-		academic_protected.POST("/semesters", handler.CreateSemester)
 		academic_protected.GET("/students/:id", handler.GetStudentGradeByStudentID)
 		academic_protected.GET("/classrooms", handler.GetMyClasses)
 		academic_protected.GET("/classrooms/:id/students", handler.GetStudentsInClass)
+
+		academic_protected.POST("/semesters", handler.CreateSemester)
+		academic_protected.GET("/semesters/active-semester", handler.GetCurrentSemester)
 	}
 }
 
@@ -138,6 +146,7 @@ func registerLearningResourceRoutes(routeGroup *gin.RouterGroup, service learnin
 		learning_rsc_protected.GET("/files/:id/downloads", handler.Download)
 		learning_rsc_protected.GET("/files/:id/views", handler.View)
 		learning_rsc_protected.DELETE("/files/:id", handler.Delete)
+		learning_rsc_protected.GET("/files/:id/status", handler.GetStatus)
 	}
 
 }

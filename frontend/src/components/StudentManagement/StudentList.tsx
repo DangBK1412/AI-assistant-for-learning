@@ -206,9 +206,9 @@ const StudentList: React.FC<StudentListProps> = ({ classId, className, onSelectS
         <table className="w-full text-left text-sm">
           <thead className="bg-gray-50 text-gray-500 uppercase text-xs font-semibold">
             <tr>
-              <th className="px-6 py-4">Mã HS</th>
+              <th className="px-6 py-4">STT</th>
               <th className="px-6 py-4">Họ và Tên</th>
-              <th className="px-6 py-4">Hoạt động</th>
+              <th className="px-6 py-4">Trạng thái</th>
               <th className="px-6 py-4 text-center">Thao tác</th>
             </tr>
           </thead>
@@ -216,9 +216,9 @@ const StudentList: React.FC<StudentListProps> = ({ classId, className, onSelectS
             {students.length > 0 ? (
               students.map((s) => (
                 <tr key={s.id} className="hover:bg-indigo-50/30 transition">
-                  <td className="px-6 py-4 font-medium text-indigo-600">#{s.id}</td>
+                  <td className="px-6 py-4 font-medium text-indigo-600">{s.id}</td>
                   <td className="px-6 py-4 font-semibold text-gray-700">{s.full_name}</td>
-                  <td className="px-6 py-4 text-gray-500 text-xs italic">Sẵn sàng</td>
+                  <td className="px-6 py-4 text-gray-500 text-xs italic">Hoạt động</td>
                   <td className="px-6 py-4 text-center">
                     <button 
                       onClick={() => onSelectStudent(String(s.id))}

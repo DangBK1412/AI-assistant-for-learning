@@ -25,3 +25,6 @@ Cấu trúc frontend: dự kiến sử dụng react
 + model->repo->service->handler
 + handler can only call service not other handler
 + input data must throught dto
+
+# fix knowledge base và learning rsc
+# require workspace more than 2GB

@@ -7,7 +7,9 @@ yarn-error.log
 # Build output
 build/
 dist/
+dist_shared/
 out/
+.eslintcache
 
 # Git
 .git

@@ -14,7 +14,7 @@ type UploadDocument struct {
 	Role       string
 	Title      string
 	GradeLevel int
-	ClassID    uint
+	ClassID    *uint
 	Subject    string
 }
 

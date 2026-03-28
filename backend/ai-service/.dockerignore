@@ -14,6 +14,7 @@ __pycache__/
 .pytest_cache/
 .coverage
 htmlcov/
+*.pyc
 
 # Virtual Environments - CỰC KỲ QUAN TRỌNG
 # Để Docker tự cài dependencies qua requirements.txt hoặc pyproject.toml
@@ -39,3 +40,8 @@ ENV/
 # OS metadata
 .DS_Store
 Thumbs.db
+
+# AI Models & HuggingFace
+.cache/
+hub/
+transformers_cache/

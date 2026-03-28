@@ -1,5 +1,20 @@
 import api from './api';
 
+export interface Semester {
+  id: number;
+  name: string;
+  start_date: string;
+  end_date: string;
+  is_active: boolean;
+}
+
+export interface CreateSemesterRequest {
+  name: string;
+  start_date: string;
+  end_date: string;
+  is_active?: boolean;
+}
+
 export interface StudentGradeResponse {
   student_id: number;
   grade_level: number;
@@ -34,9 +49,19 @@ export interface Classroom {
 }
 
 export const academicService = {
+  getCurrentSemester: async (): Promise<Semester> => {
+    const response = await api.get<Semester>("/academic/semesters/active-semester");
+    return response.data;
+  },
+
+  createSemester: async (data: CreateSemesterRequest): Promise<{ success: string }> => {
+    const response = await api.post("/academic/semesters", data);
+    return response.data;
+  },
+
   getStudentsByClass: async (classId: number, page = 1, pageSize = 10): Promise<PaginatedResponse<Student>> => {
     const response = await api.get<PaginatedResponse<Student>>(
-      `/academic/classrooms/${classId}/students`, 
+      `/academic/classrooms/${classId}/students`,
       { params: { page, pageSize } }
     );
     return response.data;
@@ -61,7 +86,7 @@ export const academicService = {
 
   createClassroom: async (data: CreateClassroomDTO): Promise<{ message: string; data: Classroom }> => {
     const response = await api.post<{ message: string; data: Classroom }>(
-      '/academic/classrooms', 
+      '/academic/classrooms',
       data
     );
     return response.data;

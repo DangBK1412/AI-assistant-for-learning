@@ -1,4 +1,7 @@
--- 1. Function auto update updated_at
+-- Kích hoạt extension hỗ trợ lưu trữ vector (Yêu cầu image pgvector)
+CREATE EXTENSION IF NOT EXISTS vector;
+
+-- 1. Function tự động cập nhật thời gian
 CREATE OR REPLACE FUNCTION update_updated_at_column()
 RETURNS TRIGGER AS $$
 BEGIN
@@ -8,7 +11,7 @@ END;
 $$ language 'plpgsql';
 
 -- =========================
--- USERS
+-- 1. USERS & SESSIONS
 -- =========================
 CREATE TABLE users (
     id SERIAL PRIMARY KEY,
@@ -22,13 +25,25 @@ CREATE TABLE users (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE user_sessions (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    refresh_token VARCHAR(255) UNIQUE NOT NULL,
+    expires_at TIMESTAMP NOT NULL,
+    user_agent TEXT,
+    ip_address INET,
+    is_revoked BOOLEAN DEFAULT FALSE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
 -- =========================
--- SEMESTERS
+-- 2. ACADEMIC STRUCTURE
 -- =========================
 CREATE TABLE semesters (
     id SERIAL PRIMARY KEY,
-    academic_year VARCHAR(20) NOT NULL, -- 2025-2026
-    term INTEGER NOT NULL,             -- 1, 2
+    academic_year VARCHAR(20) NOT NULL, 
+    term INTEGER NOT NULL,            
     is_active BOOLEAN DEFAULT FALSE,
     start_date TIMESTAMP,
     end_date TIMESTAMP,
@@ -36,9 +51,6 @@ CREATE TABLE semesters (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
--- =========================
--- CLASSES
--- =========================
 CREATE TABLE classes (
     id SERIAL PRIMARY KEY,
     class_name VARCHAR(50) NOT NULL,
@@ -49,37 +61,15 @@ CREATE TABLE classes (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
--- =========================
--- USER SESSIONS
--- =========================
-CREATE TABLE user_sessions (
-    id SERIAL PRIMARY KEY,
-    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
-    refresh_token VARCHAR(255) UNIQUE NOT NULL,
-    expires_at TIMESTAMP NOT NULL,
-    user_agent TEXT,
-    ip_address INET,
-    device_fingerprint VARCHAR(255),
-    is_revoked BOOLEAN DEFAULT FALSE,
-    last_active_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
-
--- =========================
--- CLASS ENROLLMENTS
--- =========================
 CREATE TABLE class_enrollments (
     id SERIAL PRIMARY KEY,
     student_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
     class_id INTEGER REFERENCES classes(id) ON DELETE CASCADE,
-    enrolled_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    enrolled_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 -- =========================
--- DOCUMENTS (PHÙ HỢP GO MODEL)
+-- 3. DOCUMENTS & AI KNOWLEDGE (CORE EDU-AI)
 -- =========================
 CREATE TABLE documents (
     id SERIAL PRIMARY KEY,
@@ -88,42 +78,76 @@ CREATE TABLE documents (
     file_size BIGINT,
     mime_type VARCHAR(100),
     uploaded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    class_id INTEGER REFERENCES classes(id) ON DELETE CASCADE, -- Tài liệu này dùng cho lớp nào
+    grade_level INTEGER,                                       -- Khối lớp (6-9)
+    processing_status VARCHAR(20) DEFAULT 'pending',           -- pending, processing, completed, failed
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 -- =========================
--- KNOWLEDGE BASES (SỬA LẠI CHO ĐÚNG GO)
+-- 4. KNOWLEDGE BASE & TEACHER RESOURCES
 -- =========================
-CREATE TABLE knowledge_bases (
+
+-- Thư viện kiến thức dùng chung (Do Admin quản lý)
+CREATE TABLE knowledge_base (
     id SERIAL PRIMARY KEY,
     title VARCHAR(255) NOT NULL,
     content_text TEXT,
     grade_level INTEGER,
-    subject_category VARCHAR(100),
-    document_id INTEGER REFERENCES documents(id) ON DELETE SET NULL,
+    subject_category VARCHAR(100), -- Thêm để khớp với struct
+    document_id INTEGER REFERENCES documents(id) ON DELETE SET NULL, -- Liên kết tới file gốc
     admin_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
--- =========================
--- TEACHER RESOURCES (SỬA LẠI CHO ĐÚNG GO)
--- =========================
+-- Tài nguyên giáo viên tạo cho lớp học
 CREATE TABLE teacher_resources (
     id SERIAL PRIMARY KEY,
     teacher_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
     class_id INTEGER REFERENCES classes(id) ON DELETE CASCADE,
     title VARCHAR(255) NOT NULL,
-    content_metadata JSONB,
+    content_metadata JSONB, -- Lưu metadata linh hoạt (datatypes.JSON trong Go)
     document_id INTEGER REFERENCES documents(id) ON DELETE SET NULL,
     is_active BOOLEAN DEFAULT TRUE,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Lưu trữ các đoạn văn bản đã nhúng Vector (Dành cho Worker Python)
+CREATE TABLE document_chunks (
+    id SERIAL PRIMARY KEY,
+    document_id INTEGER REFERENCES documents(id) ON DELETE CASCADE,
+    content TEXT NOT NULL,                -- Đoạn text thô (chứa LaTeX)
+    embedding VECTOR(768),                -- Khớp với model Sentence-BERT (768 chiều)
+    page_number INTEGER,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
 -- =========================
--- CHAT SESSIONS
+-- 4. TOPICS & QUESTION BANK
+-- =========================
+CREATE TABLE topics (
+    id SERIAL PRIMARY KEY,
+    parent_id INTEGER REFERENCES topics(id), 
+    topic_name VARCHAR(255) NOT NULL,
+    grade_level INTEGER,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE questions (
+    id SERIAL PRIMARY KEY,
+    topic_id INTEGER REFERENCES topics(id),
+    content TEXT NOT NULL,               -- Đề bài (LaTeX)
+    difficulty VARCHAR(20) CHECK (difficulty IN ('easy', 'medium', 'hard')),
+    solution TEXT,                       -- Lời giải chi tiết
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- =========================
+-- 5. CHAT & AI REASONING
 -- =========================
 CREATE TABLE chat_sessions (
     id SERIAL PRIMARY KEY,
@@ -135,122 +159,53 @@ CREATE TABLE chat_sessions (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
--- =========================
--- MESSAGES
--- =========================
 CREATE TABLE messages (
     id SERIAL PRIMARY KEY,
     session_id INTEGER REFERENCES chat_sessions(id) ON DELETE CASCADE,
     sender_role VARCHAR(20) CHECK (sender_role IN ('user', 'assistant')),
-    rating INTEGER CHECK (rating BETWEEN 1 AND 5),
-    user_feedback TEXT,
-    content TEXT NOT NULL,
+    content TEXT NOT NULL,               -- Nội dung tin nhắn
     message_type VARCHAR(20) DEFAULT 'text',
-    ocr_data JSONB,
-    reasoning_steps JSONB,
+    ocr_data JSONB,                      -- Dữ liệu nếu người dùng gửi ảnh bài tập
+    reasoning_steps JSONB,               -- Các bước giải toán của AI
+    context_used JSONB,                  -- Danh sách chunk_id AI đã tham khảo
+    rating INTEGER CHECK (rating BETWEEN 1 AND 5),
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 -- =========================
--- TOPICS
+-- 6. INDEXES & TRIGGERS
 -- =========================
-CREATE TABLE topics (
-    id SERIAL PRIMARY KEY,
-    parent_id INTEGER REFERENCES topics(id), -- Để phân cấp: Đại số -> Chương 1 -> Bài 1
-    topic_name VARCHAR(255) NOT NULL,
-    grade_level INTEGER,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
+-- Index cho Vector Search (Cực kỳ quan trọng cho hiệu năng RAG)
+CREATE INDEX idx_chunks_vector ON document_chunks USING ivfflat (embedding vector_cosine_ops) WITH (lists = 100);
+CREATE INDEX idx_kb_subject ON knowledge_base(subject_category);
+CREATE INDEX idx_kb_grade ON knowledge_base(grade_level);
+CREATE INDEX idx_tr_class ON teacher_resources(class_id);
 
--- =========================
--- STUDENT PROGRESS
--- =========================
-CREATE TABLE student_progress (
-    id SERIAL PRIMARY KEY,
-    student_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
-    topic_id INTEGER REFERENCES topics(id),
-    last_interaction_at TIMESTAMP,
-    mastery_score FLOAT DEFAULT 0.0,
-    total_problems_solved INTEGER DEFAULT 0,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
+CREATE INDEX idx_messages_session ON messages(session_id);
+CREATE INDEX idx_docs_class ON documents(class_id);
+CREATE INDEX idx_docs_status ON documents(processing_status);
 
--- =========================
--- MISTAKE LOGS
--- =========================
-CREATE TABLE mistake_logs (
-    id SERIAL PRIMARY KEY,
-    student_id INTEGER REFERENCES users(id),
-    class_id INTEGER REFERENCES classes(id),
-    message_id INTEGER REFERENCES messages(id),
-    topic_id INTEGER REFERENCES topics(id),
-    mistake_type VARCHAR(100),
-    description TEXT,
-    original_problem TEXT,
-    suggested_correction TEXT,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
-
--- =========================
--- INDEXES
--- =========================
-CREATE INDEX idx_sessions_refresh_token ON user_sessions(refresh_token);
-CREATE INDEX idx_sessions_user_id ON user_sessions(user_id);
-CREATE INDEX idx_messages_session_id ON messages(session_id);
-CREATE INDEX idx_chat_sessions_student_id ON chat_sessions(student_id);
-CREATE INDEX idx_classes_teacher_id ON classes(teacher_id);
-CREATE INDEX idx_classes_semester_id ON classes(semester_id);
-CREATE INDEX idx_enrollments_student ON class_enrollments(student_id);
-CREATE INDEX idx_enrollments_class ON class_enrollments(class_id);
-CREATE INDEX idx_teacher_resources_class ON teacher_resources(class_id);
-
--- =========================
--- TRIGGERS
--- =========================
+-- Áp dụng trigger cập nhật thời gian
 CREATE TRIGGER update_users_modtime BEFORE UPDATE ON users FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
-CREATE TRIGGER update_semesters_modtime BEFORE UPDATE ON semesters FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
-CREATE TRIGGER update_classes_modtime BEFORE UPDATE ON classes FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
-CREATE TRIGGER update_user_sessions_modtime BEFORE UPDATE ON user_sessions FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
-CREATE TRIGGER update_enrollments_modtime BEFORE UPDATE ON class_enrollments FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
-CREATE TRIGGER update_documents_modtime BEFORE UPDATE ON documents FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
-CREATE TRIGGER update_kb_modtime BEFORE UPDATE ON knowledge_bases FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
-CREATE TRIGGER update_resources_modtime BEFORE UPDATE ON teacher_resources FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
+CREATE TRIGGER update_docs_modtime BEFORE UPDATE ON documents FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
+CREATE TRIGGER update_kb_modtime BEFORE UPDATE ON knowledge_base FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
+CREATE TRIGGER update_tr_modtime BEFORE UPDATE ON teacher_resources FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
 CREATE TRIGGER update_chats_modtime BEFORE UPDATE ON chat_sessions FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
 CREATE TRIGGER update_messages_modtime BEFORE UPDATE ON messages FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
-CREATE TRIGGER update_progress_modtime BEFORE UPDATE ON student_progress FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
-CREATE TRIGGER update_mistakes_modtime BEFORE UPDATE ON mistake_logs FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
 
 -- =========================
--- DEFAULT ADMIN
+-- 7. SEED DATA (Dữ liệu mẫu cho Demo)
 -- =========================
-INSERT INTO users (username, password_hash, full_name, role, email, is_active)
-SELECT
-    'admin',
-    '$2a$10$inbxpCEiiHEi.JNiH.REhOSqfZE7PdO3qq7VJ5Du0QGV8uX2d9JXW', --- password: admin123
-    'System Administrator',
-    'admin',
-    'admin@example.com',
-    TRUE
-WHERE NOT EXISTS (
-    SELECT 1 FROM users WHERE username = 'admin'
-);
+INSERT INTO users (username, password_hash, full_name, role, is_active)
+VALUES ('admin', '$2a$10$inbxpCEiiHEi.JNiH.REhOSqfZE7PdO3qq7VJ5Du0QGV8uX2d9JXW', 'Admin Demo', 'admin', TRUE);
 
--- =========================
--- DEFAULT TEACHER
--- =========================
-INSERT INTO users (username, password_hash, full_name, role, email, is_active)
-SELECT
-    'john_doe', 
-    '$2a$10$inbxpCEiiHEi.JNiH.REhOSqfZE7PdO3qq7VJ5Du0QGV8uX2d9JXW', --- password mặc định: admin123
-    'John Doe',
-    'teacher',
-    'john_doe@example.com',
-    TRUE
-WHERE NOT EXISTS (
-    SELECT 1 FROM users WHERE username = 'teacher'
-);
+INSERT INTO users (username, password_hash, full_name, role, is_active)
+VALUES ('teacher_hung', '$2a$10$inbxpCEiiHEi.JNiH.REhOSqfZE7PdO3qq7VJ5Du0QGV8uX2d9JXW', 'ThS. Vũ Đình Hồng', 'teacher', TRUE);
 
-INSERT INTO topics (id, topic_name, grade_level) VALUES (1, 'Chủ đề Test', 9);
+INSERT INTO semesters (academic_year, term, is_active) VALUES ('2025-2026', 1, TRUE);
+
+INSERT INTO classes (class_name, grade_level, teacher_id, semester_id) 
+VALUES ('Toán Học Lớp 9A', 9, 2, 1);
+
+INSERT INTO topics (topic_name, grade_level) VALUES ('Căn bậc hai - Căn bậc ba', 9);

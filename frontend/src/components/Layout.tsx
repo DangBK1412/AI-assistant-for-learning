@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Outlet, Link, useNavigate, useLocation } from 'react-router-dom';
+import { academicService, type Semester } from '../services/academic';
 import { useAuth } from '../context/AuthContext';
 import ProfileModal from './User/ProfileModal';
 import {
@@ -11,9 +12,13 @@ import {
   GraduationCap,
   ChevronRight,
   User as UserIcon,
+  Plus,
+  Calendar,
 } from 'lucide-react';
+import { toast } from 'react-hot-toast';
 
 const Layout: React.FC = () => {
+  const [currentSemester, setCurrentSemester] = useState<Semester | null>(null);
   const { user, logout, loading } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
@@ -37,6 +42,40 @@ const Layout: React.FC = () => {
     { name: 'Feedback', path: '/admin/feedback', icon: <MessageSquareQuote size={20} />, roles: ['admin'] },
     { name: 'Lớp học', path: '/class', icon: <GraduationCap size={20} />, roles: ['admin', 'teacher'] },
   ];
+
+  // Fetch học kỳ hiện tại
+  useEffect(() => {
+    const fetchSemester = async () => {
+      try {
+        const data = await academicService.getCurrentSemester();
+        setCurrentSemester(data);
+      } catch (error) {
+        console.error("Failed to fetch semester", error);
+      }
+    };
+    fetchSemester();
+  }, []);
+
+  // Handler tạo học kỳ mới (cho Admin)
+  const handleCreateSemester = async () => {
+    const name = prompt("Nhập tên học kỳ mới (VD: 2025-2026):");
+    if (!name) return;
+
+    try {
+      await academicService.createSemester({
+        name,
+        start_date: new Date().toISOString(),
+        end_date: new Date().toISOString(),
+        is_active: true
+      });
+      toast.success("Đã tạo học kỳ mới");
+      // Refresh lại data
+      const data = await academicService.getCurrentSemester();
+      setCurrentSemester(data);
+    } catch (error) {
+      toast.error("Lỗi khi tạo học kỳ");
+    }
+  };
 
   return (
     <div className="flex h-screen w-full bg-gray-50 overflow-hidden">
@@ -81,6 +120,29 @@ const Layout: React.FC = () => {
                 {location.pathname.split('/')[1] || 'Dashboard'}
               </span>
             )}
+
+            {/* --- PHẦN HIỂN THỊ HỌC KỲ --- */}
+            <div className="h-8 w-px bg-gray-200 hidden md:block" /> {/* Thanh ngăn cách dọc */}
+
+            <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2 px-3 py-1.5 bg-amber-50 text-amber-700 rounded-full border border-amber-100 shadow-sm">
+                <Calendar size={14} className="shrink-0" />
+                <span className="text-xs font-bold whitespace-nowrap">
+                  Học kỳ: {currentSemester?.name || '---'}
+                </span>
+              </div>
+
+              {/* Nút thêm Semester dành riêng cho ADMIN */}
+              {user.role === 'admin' && (
+                <button
+                  onClick={handleCreateSemester}
+                  className="p-1.5 hover:bg-gray-100 rounded-full text-gray-500 hover:text-indigo-600 transition-colors border border-dashed border-gray-300"
+                  title="Tạo học kỳ mới"
+                >
+                  <Plus size={16} />
+                </button>
+              )}
+            </div>
           </div>
 
           {/* USER PROFILE DROPDOWN */}

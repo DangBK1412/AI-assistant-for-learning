@@ -161,3 +161,18 @@ func (h *Handler) GetStudentsInClass(c *gin.Context) {
 		"pageSize": pageSize,
 	})
 }
+
+// GET /academic/active-semester
+func (h *Handler) GetCurrentSemester(c *gin.Context) {
+	semester, err := h.svc.GetCurrentSemester()
+
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error":   "Không thể lấy thông tin học kỳ hiện tại",
+			"details": err.Error(),
+		})
+		return
+	}
+
+	c.JSON(http.StatusOK, semester)
+}

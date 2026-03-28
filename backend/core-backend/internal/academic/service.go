@@ -10,15 +10,17 @@ import (
 )
 
 type AcademicService interface {
-	GetClassroomByID(classroomID uint) (*models.Class, error)
 	CreateClassroom(classroom *models.Class) error
 	CreateSemester(semester *models.Semester) error
+
 	AssignStudentToClass(studentID uint, classID uint) error
 	AssignStudentsToClassBulk(enrollments []models.ClassEnrollment) error
 	AssignStudentsToClassBulkWithTx(tx *gorm.DB, enrollments []models.ClassEnrollment) error
+
+	GetClassroomByID(classroomID uint) (*models.Class, error)
 	GetStudentGradeByStudentID(studentID uint) (uint, error)
 	GetTeacherClasses(teacherID uint, page, pageSize int, semesterID uint) ([]ClassResponse, int64, error)
-	GetStudentsByClass(classID uint, page, pageSize int) ([]models.User, int64, error)
+	GetStudentsByClass(classID uint, page, pageSize int) ([]StudentListResponse, int64, error)
 	GetCurrentSemester() (*models.Semester, error)
 }
 
@@ -114,14 +116,19 @@ func (s *Service) GetTeacherClasses(teacherID uint, page, pageSize int, semester
 	return resp, total, nil
 }
 
-func (s *Service) GetStudentsByClass(classID uint, page, pageSize int) ([]models.User, int64, error) {
+func (s *Service) GetStudentsByClass(classID uint, page, pageSize int) ([]StudentListResponse, int64, error) {
 
 	students, total, err := s.repo.GetStudentsByClassID(classID, page, pageSize)
 	if err != nil {
 		return nil, 0, fmt.Errorf("service error fetching students: %w", err)
 	}
 
-	return students, total, nil
+	resp := make([]StudentListResponse, len(students))
+	for i, c := range students {
+		resp[i] = ToStudentListResponse(c)
+	}
+
+	return resp, total, nil
 }
 
 func (s *Service) GetCurrentSemester() (*models.Semester, error) {

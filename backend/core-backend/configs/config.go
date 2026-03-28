@@ -13,6 +13,7 @@ type Config struct {
 	InternalKey  string
 	Port         string
 	AI           *AIConfig
+	RedisURL     string
 }
 
 func Load() (*Config, error) {
@@ -31,6 +32,7 @@ func Load() (*Config, error) {
 			Tokenizer: tk,
 			ModelPath: tokenizerPath,
 		},
+		RedisURL: getEnv("REDIS_URL", "redis://localhost:6379/0"),
 	}
 	return cfg, nil
 }

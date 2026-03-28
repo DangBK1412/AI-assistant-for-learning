@@ -5,19 +5,22 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"net/http"
 	"os"
 
 	"github.com/DangBK1412/backend/core-backend/internal/models"
 	"github.com/DangBK1412/backend/core-backend/internal/storage"
+	"github.com/gocelery/gocelery"
 )
 
 type ResourceService interface {
-	Upload(dto UploadDocument, creatorRole string) error
+	Upload(dto UploadDocument, creatorRole string) (uint, error)
 	Read(documentID uint) (io.ReadCloser, *models.Document, error)
 	ListFiles(filter ResourceFilterDTO) (map[string]interface{}, error)
 	Delete(documentID uint) error
+	GetProcessingStatus(id uint) (string, error)
 }
 
 type DocumentConverter interface {
@@ -25,33 +28,33 @@ type DocumentConverter interface {
 }
 
 type Service struct {
-	storage storage.Storage
-	repo    ResourceRepository
+	storage      storage.Storage
+	repo         ResourceRepository
+	celeryClient *gocelery.CeleryClient
 }
 
-func NewService(storage storage.Storage, repository ResourceRepository) *Service {
-	return &Service{storage: storage, repo: repository}
+func NewService(storage storage.Storage, repository ResourceRepository, celery *gocelery.CeleryClient) *Service {
+	return &Service{storage: storage, repo: repository, celeryClient: celery}
 }
 
-func (s *Service) Upload(dto UploadDocument, creatorRole string) error {
+func (s *Service) Upload(dto UploadDocument, creatorRole string) (uint, error) { // Sửa kiểu trả về thành (uint, error)
 	if creatorRole != "admin" && creatorRole != "teacher" {
-		return errors.New("permission denied")
+		return 0, errors.New("permission denied")
 	}
 
 	if dto.FileHeader.Size > 10<<20 {
-		return errors.New("file too large (max 10MB)")
+		return 0, errors.New("file too large (max 10MB)")
 	}
 
 	// --- Read buffer để detect MIME ---
 	buffer := make([]byte, 512)
 	n, err := dto.File.Read(buffer)
 	if err != nil && err != io.EOF {
-		return err
+		return 0, err
 	}
-
 	mimeType := http.DetectContentType(buffer[:n])
 
-	// --- Rebuild lại reader (KHÔNG dùng Seek) ---
+	// --- Rebuild lại reader ---
 	fileReader := io.NopCloser(io.MultiReader(
 		bytes.NewReader(buffer[:n]),
 		dto.File,
@@ -59,45 +62,42 @@ func (s *Service) Upload(dto UploadDocument, creatorRole string) error {
 
 	// --- Whitelist MIME ---
 	allowedMime := map[string]bool{
-		"application/pdf": true,
-
-		// .doc
+		"application/pdf":    true,
 		"application/msword": true,
-
-		// .docx
 		"application/vnd.openxmlformats-officedocument.wordprocessingml.document": true,
-
-		"application/zip": true,
 	}
 
 	if !allowedMime[mimeType] {
-		return errors.New("Accept only PDF, DOC, DOCX")
+		return 0, errors.New("Accept only PDF, DOC, DOCX")
 	}
 
-	// --- Save file ---
+	// --- physical save ---
 	path, err := s.storage.Save(fileReader, dto.FileHeader.Filename)
 	if err != nil {
-		fmt.Println("error save to storage")
-		return err
+		return 0, fmt.Errorf("error save to storage: %v", err)
 	}
 
-	// --- Save DB ---
-	return s.repo.WithTransaction(func(txRepo ResourceRepository) error {
+	var createdDocID uint
 
+	// --- 2. Save DB in Transaction ---
+	err = s.repo.WithTransaction(func(txRepo ResourceRepository) error {
 		doc := models.Document{
-			FileName:   dto.FileHeader.Filename,
-			FilePath:   path,
-			FileSize:   dto.FileHeader.Size,
-			MimeType:   mimeType,
-			UploadedBy: dto.UserID,
+			FileName:         dto.FileHeader.Filename,
+			FilePath:         path,
+			FileSize:         dto.FileHeader.Size,
+			MimeType:         mimeType,
+			UploadedBy:       dto.UserID,
+			ProcessingStatus: "pending",
 		}
 
 		if err := txRepo.CreateDocument(&doc); err != nil {
 			return err
 		}
+		createdDocID = doc.ID // Assign id after transaction
 
-		// --- Admin ---
-		if dto.Role == "admin" {
+		// Phân loại tài liệu
+		switch dto.Role {
+		case "admin":
 			kb := &models.KnowledgeBase{
 				Title:      dto.Title,
 				GradeLevel: dto.GradeLevel,
@@ -105,22 +105,36 @@ func (s *Service) Upload(dto UploadDocument, creatorRole string) error {
 				AdminID:    dto.UserID,
 			}
 			return txRepo.CreateKnowledgeBase(kb)
-		}
-
-		// --- Teacher ---
-		if dto.Role == "teacher" {
+		case "teacher":
 			tr := &models.TeacherResource{
 				TeacherID:  dto.UserID,
-				ClassID:    dto.ClassID,
+				ClassID:    *dto.ClassID,
 				Title:      dto.Title,
 				DocumentID: doc.ID,
 				IsActive:   true,
 			}
 			return txRepo.CreateTeacherResource(tr)
 		}
-
 		return errors.New("unknown role")
 	})
+
+	if err != nil {
+		return 0, err
+	}
+
+	// --- Kích hoạt AI Worker (Chỉ chạy khi Transaction thành công) ---
+	// Chỉ xử lý nếu là PDF (do worker Python hiện tại đang dùng fitz cho PDF)
+	if mimeType == "application/pdf" {
+		go func() {
+			// "tasks.process_pdf" same in python worker
+			_, err := s.celeryClient.Delay("tasks.process_pdf", createdDocID, path)
+			if err != nil {
+				log.Printf("[Celery] Failed to send task for doc %d: %v", createdDocID, err)
+			}
+		}()
+	}
+
+	return createdDocID, nil
 }
 
 func (s *Service) Read(documentID uint) (io.ReadCloser, *models.Document, error) {
@@ -189,4 +203,8 @@ func (s *Service) ListFiles(filter ResourceFilterDTO) (map[string]interface{}, e
 		"page_size":    filter.PageSize,
 		"total_pages":  totalPages,
 	}, nil
+}
+
+func (s *Service) GetProcessingStatus(id uint) (string, error) {
+	return s.repo.GetDocumentStatus(id)
 }

@@ -15,6 +15,8 @@ type ResourceRepository interface {
 	GetFiles(filter ResourceFilterDTO) ([]models.KnowledgeBase, int64, error)
 	WithTransaction(fn func(txRepo ResourceRepository) error) error
 	NewWithDB(tx *gorm.DB) ResourceRepository
+
+	GetDocumentStatus(id uint) (string, error)
 }
 
 type Repository struct {
@@ -100,4 +102,10 @@ func (r *Repository) GetFiles(filter ResourceFilterDTO) ([]models.KnowledgeBase,
 		filterBySubject,
 		preloadDocument,
 	)
+}
+
+func (r *Repository) GetDocumentStatus(id uint) (string, error) {
+	var doc models.Document
+	err := r.db.Select("processing_status").First(&doc, id).Error
+	return doc.ProcessingStatus, err
 }

@@ -1,6 +1,21 @@
 services:
+  redis:
+    image: redis:7-alpine
+    container_name: math_redis
+    ports:
+      - "6379:6379"
+    networks:
+      - math-network
+    profiles: ["services"]
+    command: ["redis-server", "--loglevel", "verbose"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
   postgres:
-    image: postgres:15-alpine
+    image: ankane/pgvector:v0.5.1 # postgres with vector db extension
     container_name: math_db
     restart: unless-stopped
     environment:
@@ -19,19 +34,21 @@ services:
       - ./database/sql/postgres/migrations:/docker-entrypoint-initdb.d
     networks:
       - math-network
+    env_file:
+      - .env
     profiles: ["services", "integration"]
 
-  core-backend:
+  go-core:
     build: ./backend/core-backend
     container_name: go_core
     profiles: ["services"]
     restart: unless-stopped
     volumes:
-      - uploads_data:/app/uploads
+      - D:/DACNTT/backend/core-backend/uploads:/app/uploads
       - ./backend/core-backend/configs/models-AI/qwen2.5-3b/tokenizer.json:/app/tokenizer.json:ro
     environment:
       - DB_HOST=postgres
-      - DB_PORT=${DB_PORT}
+      - DB_PORT=5432
       - DB_USER=${DB_USER}
       - DB_PASSWORD=${DB_PASSWORD}
       - DB_NAME=${DB_NAME}
@@ -40,18 +57,55 @@ services:
       - AI_INTERNAL_SERVICE_KEY=${AI_INTERNAL_SERVICE_KEY}
       - TOKENIZER_PATH=/app/tokenizer.json
       - UPLOAD_DIR=/app/uploads # local storage - comment this if change to other storage
+      - REDIS_ADDR=redis:6379 
+      - REDIS_URL=redis://redis:6379/0
+    env_file:
+      - .env
+    healthcheck:
+      # Kiểm tra endpoint /health mỗi 10 giây
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     networks:
       - math-network
 
-  ai-service:
+  ai-service: # should run local instead of build 
     build: ./backend/ai-service
     container_name: python_ai
     restart: unless-stopped
+    command: python -m celery -A tasks worker --loglevel=info --concurrency=2 -P solo 
+    working_dir: /app
+    volumes:
+      - D:/DACNTT/backend/core-backend/uploads:/app/uploads:ro
+      - C:/AI_Models:/app/AI_Models # temp change to C: disk instead
     networks:
         - math-network
+    environment:
+      - HF_HOME=/app/AI_Models
+      - SENTENCE_TRANSFORMERS_HOME=/app/AI_Models
+      - PYTHONPATH=/app
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - VECTOR_DB_URL=postgresql://${DB_USER}:${DB_PASSWORD}@postgres:5432/${DB_NAME} # same as backend postgres
+      - FORCE_CPU=false # Đổi thành true nếu muốn test CPU mode
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
     profiles: ["services", "integration"]
   
   frontend:
@@ -78,8 +132,11 @@ services:
       - ./nginx/conf.d:/etc/nginx/conf.d:ro
       - frontend_dist:/usr/share/nginx/html:ro
     depends_on:
-      - frontend
-      - core-backend
+      go-core:
+        condition: service_healthy
+      frontend:
+        condition: service_started
+      
     networks:
       - math-network
 
@@ -91,3 +148,5 @@ volumes:
   pgdata:
   uploads_data:
   frontend_dist:
+  hf_model_data:
+

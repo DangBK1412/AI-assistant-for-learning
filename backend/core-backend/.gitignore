@@ -15,6 +15,7 @@ coverage.out
 
 # --- Dependency ---
 # vendor/ 
+uploads/
 
 # --- Secrets ---
 .env

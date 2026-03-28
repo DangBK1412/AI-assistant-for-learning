@@ -55,7 +55,16 @@ func (h *Handler) Upload(c *gin.Context) {
 
 	// get info from middle and Form
 	// default is 0 mean no class
-	classID, _ := strconv.ParseUint(c.DefaultPostForm("class_id", "0"), 10, 32)
+	var classIDPtr *uint
+	classIDStr := c.PostForm("class_id")
+
+	if classIDStr != "" && classIDStr != "0" {
+		val, err := strconv.ParseUint(classIDStr, 10, 32)
+		if err == nil {
+			uVal := uint(val)
+			classIDPtr = &uVal
+		}
+	}
 	//default is 0 mean no grade
 	grade, err := strconv.Atoi(c.DefaultPostForm("grade_level", "0"))
 	title := c.PostForm("title")
@@ -71,16 +80,20 @@ func (h *Handler) Upload(c *gin.Context) {
 		Role:       role,
 		Title:      c.PostForm("title"),
 		GradeLevel: grade,
-		ClassID:    uint(classID),
+		ClassID:    classIDPtr,
 	}
 
-	err = h.service.Upload(dto, role)
+	docID, err := h.service.Upload(dto, role)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "uploaded"})
+	c.JSON(http.StatusOK, gin.H{
+		"message":     "File uploaded and processing started",
+		"document_id": docID,
+		"status":      "pending",
+	})
 }
 
 // GET /learning-resources/files/:id/views
@@ -211,4 +224,26 @@ func (h *Handler) GetFiles(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, result)
+}
+
+// GET /api/v1/documents/:id/status
+func (h *Handler) GetStatus(c *gin.Context) {
+	// Lấy ID từ URL (vd: /api/v1/documents/15/status)
+	idParam := c.Param("id")
+	id, err := strconv.ParseUint(idParam, 10, 32)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid document ID"})
+		return
+	}
+
+	status, err := h.service.GetProcessingStatus(uint(id))
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Document not found"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"document_id": id,
+		"status":      status,
+	})
 }
