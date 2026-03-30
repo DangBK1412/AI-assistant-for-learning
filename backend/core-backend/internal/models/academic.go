@@ -5,14 +5,14 @@ import (
 )
 
 type Semester struct {
-	ID        uint      `gorm:"primaryKey"`
-	Year      string    `gorm:"column:academic_year" json:"academic_year"` // 2025-2026
-	Term      int       `gorm:"column:term"`                               // 1, 2
-	IsActive  bool      `gorm:"column:is_active;default:true" json:"is_active"`
-	StartDate time.Time `gorm:"column:start_date" json:"start_date"`
-	EndDate   time.Time `gorm:"column:end_date" json:"end_date"`
-	CreatedAt time.Time `gorm:"default:CURRENT_TIMESTAMP"`
-	UpdatedAt time.Time `gorm:"default:CURRENT_TIMESTAMP"`
+	ID           uint      `gorm:"primaryKey"`
+	AcademicYear string    `gorm:"column:academic_year" json:"academic_year"` // 2025-2026
+	Term         int       `gorm:"column:term"`                               // 1, 2
+	IsActive     bool      `gorm:"column:is_active;default:true" json:"is_active"`
+	StartDate    time.Time `gorm:"column:start_date" json:"start_date"`
+	EndDate      time.Time `gorm:"column:end_date" json:"end_date"`
+	CreatedAt    time.Time `gorm:"default:CURRENT_TIMESTAMP"`
+	UpdatedAt    time.Time `gorm:"default:CURRENT_TIMESTAMP"`
 }
 
 type Class struct {
@@ -38,12 +38,11 @@ type ClassEnrollment struct {
 	ClassID uint   `gorm:"not null;index"`
 	Class   *Class `gorm:"foreignKey:ClassID;constraint:OnDelete:CASCADE"`
 
-	EnrolledAt time.Time `gorm:"default:CURRENT_TIMESTAMP"`
-	CreatedAt  time.Time `gorm:"default:CURRENT_TIMESTAMP"`
-	UpdatedAt  time.Time `gorm:"default:CURRENT_TIMESTAMP"`
+	EnrolledAt time.Time `gorm:"column:enrolled_at;default:CURRENT_TIMESTAMP"`
+	CreatedAt  time.Time `gorm:"-"`
+	UpdatedAt  time.Time `gorm:"-"`
 }
 
-// func (Classes) TableName() string {
-// 	// "Class" equal "classes" table in sql
-// 	return "classes"
-// }
+func (Semester) TableName() string        { return "semesters" }
+func (Class) TableName() string           { return "classes" }
+func (ClassEnrollment) TableName() string { return "class_enrollments" }

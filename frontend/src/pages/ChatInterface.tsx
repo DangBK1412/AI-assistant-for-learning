@@ -1,37 +1,27 @@
 import React, { useState, useRef, useEffect } from 'react';
 import {
   Send, Image as ImageIcon, Bot, Plus, Search,
-  MessageSquare, PanelLeftClose, PanelLeftOpen
+  MessageSquare, PanelLeftClose, PanelLeftOpen,
+  Brain,
 } from 'lucide-react';
+
+import { type ChatSession, type Message } from '../components/Chat/ChatType';
 import ChatBubble from '../components/Chat/ChatBubble';
 import { chatService, type ChatResponse } from '../services/chat';
 
 /* =======================
     Mock Data & Types
 ======================= */
-interface ChatSession {
-  id: string;
-  title: string;
-  timestamp: Date;
-}
-
-interface Message {
-  id: number;
-  sender: 'user' | 'bot';
-  text?: string;
-  imageUrl?: string;
-  isOptimistic?: boolean;
-  steps?: any[];
-}
 
 const ChatInterface: React.FC = () => {
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [zoomUrl, setZoomUrl] = useState<string | null>(null);
   const [sessions, setSessions] = useState<ChatSession[]>([
-    { id: '1', title: 'Giải phương trình bậc 2', timestamp: new Date() },
-    { id: '2', title: 'Đạo hàm hàm hợp cơ bản', timestamp: new Date() },
+    { id: '1', title: 'Giải phương trình bậc 2', timestamp: new Date(), mode: 'chat' },
+    { id: '2', title: 'Đạo hàm hàm hợp cơ bản', timestamp: new Date(), mode: 'chat' },
   ]);
+  const [currentQuizStep, setCurrentQuizStep] = useState(0);
 
   const [messages, setMessages] = useState<any[]>([
     {
@@ -40,6 +30,51 @@ const ChatInterface: React.FC = () => {
       text: 'Xin chào! Tôi là trợ lý giải toán AI. Bạn có thể nhập câu hỏi hoặc gửi ảnh bài tập nhé!',
     },
   ]);
+
+  const mockQuizMessages: Message[] = [
+    {
+      id: 1,
+      sender: 'bot',
+      text: 'Chào mừng bạn đến với chế độ Luyện tập Quiz! Hôm nay chúng ta sẽ ôn tập về **Phương trình bậc 2**. Bạn đã sẵn sàng chưa?',
+    },
+    {
+      id: 2,
+      sender: 'user',
+      text: 'Tôi đã sẵn sàng, cho tôi câu hỏi đầu tiên.',
+    },
+    {
+      id: 3,
+      sender: 'bot',
+      text: 'Câu hỏi số 1 của bạn đây:',
+      quizData: {
+        question: "Tìm nghiệm của phương trình $x^2 - 5x + 6 = 0$.",
+        options: [
+          "x = 1; x = 6",
+          "x = 2; x = 3",
+          "x = -2; x = -3",
+          "Vô nghiệm"
+        ],
+        correctAnswer: 1, // Đáp án B: x=2, x=3
+        explanation: "Ta có $\Delta = (-5)^2 - 4.1.6 = 25 - 24 = 1$. Nghiệm của phương trình là $x_1 = \frac{5+1}{2} = 3$ và $x_2 = \frac{5-1}{2} = 2$."
+      }
+    },
+    {
+      id: 4,
+      sender: 'bot',
+      text: 'Tiếp theo là một câu về Đạo hàm nhé!',
+      quizData: {
+        question: "Đạo hàm của hàm số $y = \sin(2x)$ là:",
+        options: [
+          "y' = \cos(2x)",
+          "y' = 2\cos(x)",
+          "y' = 2\cos(2x)",
+          "y' = -2\cos(2x)"
+        ],
+        correctAnswer: 2, // Đáp án C
+        explanation: "Sử dụng công thức đạo hàm hàm hợp $(\sin u)' = u' \cdot \cos u$. Ở đây $u = 2x$ nên $u' = 2$."
+      }
+    }
+  ];
   const [input, setInput] = useState('');
   const [isTyping, setIsTyping] = useState(false);
 
@@ -60,12 +95,31 @@ const ChatInterface: React.FC = () => {
     return () => window.removeEventListener('keydown', handleEsc);
   }, []);
 
+  const createNewQuiz = () => {
+    const newSessionId = Date.now().toString();
+    const newSession: ChatSession = {
+      id: newSessionId,
+      title: `Luyện tập Quiz ${sessions.length + 1}`,
+      timestamp: new Date(),
+      mode: 'quiz'
+    };
+
+    setSessions(prev => [newSession, ...prev]);
+    setCurrentQuizStep(0);
+
+    // Chỉ set 1 lần: lấy câu chào VÀ câu hỏi đầu tiên
+    setMessages([mockQuizMessages[0], mockQuizMessages[2]]);
+
+    if (window.innerWidth < 768) setIsSidebarOpen(false);
+  };
+
   const createNewChat = () => {
     const newSessionId = Date.now().toString();
     const newSession: ChatSession = {
       id: newSessionId,
       title: `Cuộc hội thoại mới ${sessions.length + 1}`,
       timestamp: new Date(),
+      mode: 'chat'
     };
     setSessions(prev => [newSession, ...prev]);
     setMessages([{
@@ -76,6 +130,7 @@ const ChatInterface: React.FC = () => {
     if (window.innerWidth < 768) setIsSidebarOpen(false);
   };
 
+
   const handleSendText = async () => {
     if (!input.trim()) return;
     const userMsg = { id: Date.now(), sender: 'user', text: input };
@@ -85,7 +140,18 @@ const ChatInterface: React.FC = () => {
 
     try {
       const data = await chatService.solveMathText(input);
-      addBotResponse(data);
+      const currentSession = sessions[0]; // Logic lấy session hiện tại
+
+      if (currentSession?.mode === 'quiz') {
+        setMessages(prev => [...prev, {
+          id: Date.now() + 1,
+          sender: 'bot',
+          text: `[Giải đáp Quiz]: ${data.solution}`,
+          steps: data.steps,
+        }]);
+      } else {
+        addBotResponse(data);
+      }
     } catch (error) {
       addErrorMsg();
     } finally {
@@ -143,6 +209,39 @@ const ChatInterface: React.FC = () => {
     s.title.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
+  const handleQuizAnswer = (isCorrect: boolean) => {
+    // Sử dụng biến isCorrect để tạo phản hồi
+    const feedbackMsg = isCorrect
+      ? "Chính xác! Bạn làm tốt lắm. 🎉"
+      : "Rất tiếc, câu trả lời chưa đúng. Đừng lo, hãy xem kỹ phần giải thích nhé! 💪";
+
+    // Thêm tin nhắn phản hồi của Bot vào danh sách messages
+    setMessages(prev => [...prev, {
+      id: Date.now(),
+      sender: 'bot',
+      text: feedbackMsg
+    }]);
+
+    // Tìm câu hỏi tiếp theo
+    const nextQuizIndex = mockQuizMessages.findIndex((m, index) => index > currentQuizStep && m.quizData);
+
+    setIsTyping(true);
+
+    setTimeout(() => {
+      if (nextQuizIndex !== -1) {
+        const nextMessage = mockQuizMessages[nextQuizIndex];
+        setCurrentQuizStep(nextQuizIndex);
+        setMessages(prev => [...prev, nextMessage]);
+      } else {
+        setMessages(prev => [...prev, {
+          id: Date.now() + 1,
+          sender: 'bot',
+          text: 'Chúc mừng! Bạn đã hoàn thành tất cả câu hỏi ôn tập hôm nay. 🏆'
+        }]);
+      }
+      setIsTyping(false);
+    }, 1500); // Delay lâu hơn một chút để người dùng kịp đọc phản hồi
+  };
   return (
     /* MAIN CONTAINER */
     <div className="flex h-full w-full bg-white overflow-hidden font-sans">
@@ -167,6 +266,13 @@ const ChatInterface: React.FC = () => {
           >
             <Plus size={20} className="text-indigo-600 shrink-0" />
             {isSidebarOpen && <span className="truncate">Hội thoại mới</span>}
+          </button>
+          <button
+            onClick={createNewQuiz}
+            className={`flex items-center gap-3 bg-indigo-50 border border-indigo-100 hover:bg-indigo-100 text-indigo-700 rounded-xl p-3 transition-all shadow-sm w-full font-medium ${!isSidebarOpen && 'justify-center'}`}
+          >
+            <Brain size={20} className="text-indigo-600 shrink-0" />
+            {isSidebarOpen && <span className="truncate">Luyện tập Quiz</span>}
           </button>
         </div>
 
@@ -203,7 +309,7 @@ const ChatInterface: React.FC = () => {
 
       {/* 3. MAIN CHAT */}
       <main className="flex-1 flex flex-col h-full min-w-0 relative bg-white">
-        
+
         {/* Header Chat: FIXED */}
         <header className="h-16 border-b border-gray-100 flex items-center justify-between px-6 bg-white shrink-0 z-10 shadow-sm">
           <div className="flex items-center gap-3">
@@ -226,6 +332,7 @@ const ChatInterface: React.FC = () => {
                   msg={msg}
                   onFeedback={() => { }}
                   onImageClick={(url) => setZoomUrl(url)}
+                  onQuizAnswer={handleQuizAnswer}
                 />
               </div>
             ))}

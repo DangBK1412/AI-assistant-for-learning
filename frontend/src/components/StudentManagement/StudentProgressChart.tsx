@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   AreaChart,
   Area,
@@ -12,74 +12,140 @@ import {
 import { TrendingUp } from 'lucide-react';
 
 /* =======================
-   Types
+    Types
 ======================= */
 interface ProgressData {
-  name: string;      // Tên mốc thời gian (Tháng 1, Tuần 1...)
-  score: number;     // Điểm trung bình
-  completion: number; // % Hoàn thành bài tập
+  name: string;
+  score: number;
+  completion: number;
 }
 
-interface Props {
-  data?: ProgressData[];
-}
+type FilterType = '7days' | '1month' | '5months';
 
 /* =======================
-   Mock Data (Dữ liệu mẫu)
+    Mock Data
 ======================= */
-const defaultData: ProgressData[] = [
-  { name: 'Tháng 1', score: 45, completion: 30 },
-  { name: 'Tháng 2', score: 52, completion: 42 },
-  { name: 'Tháng 3', score: 48, completion: 50 },
-  { name: 'Tháng 4', score: 65, completion: 68 },
-  { name: 'Tháng 5', score: 78, completion: 82 },
-  { name: 'Tháng 6', score: 85, completion: 90 },
-];
+const dataSources: Record<FilterType, ProgressData[]> = {
+  '7days': [
+    { name: 'T2', score: 60, completion: 40 },
+    { name: 'T3', score: 65, completion: 55 },
+    { name: 'T4', score: 62, completion: 50 },
+    { name: 'T5', score: 70, completion: 75 },
+    { name: 'T6', score: 82, completion: 80 },
+    { name: 'T7', score: 78, completion: 85 },
+    { name: 'CN', score: 90, completion: 95 },
+  ],
+  '1month': [
+    { name: 'Tuần 1', score: 55, completion: 45 },
+    { name: 'Tuần 2', score: 68, completion: 60 },
+    { name: 'Tuần 3', score: 75, completion: 82 },
+    { name: 'Tuần 4', score: 88, completion: 92 },
+  ],
+  '5months': [
+    { name: 'Tháng 11', score: 45, completion: 30 },
+    { name: 'Tháng 12', score: 52, completion: 42 },
+    { name: 'Tháng 1', score: 65, completion: 68 },
+    { name: 'Tháng 2', score: 78, completion: 82 },
+    { name: 'Tháng 3', score: 92, completion: 95 },
+  ],
+};
 
-const StudentProgressChart: React.FC<Props> = ({ data = defaultData }) => {
+const StudentProgressChart: React.FC = () => {
+  const [filter, setFilter] = useState<FilterType>('5months');
+
+  // Lấy dữ liệu dựa trên filter
+  const currentData = useMemo(() => dataSources[filter], [filter]);
+
   return (
-    <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-100 w-full">
-      <div className="flex justify-between items-start mb-6">
+    <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 w-full">
+      {/* Header & Filter */}
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-8">
         <div>
           <h3 className="font-bold text-gray-800 text-lg flex items-center gap-2">
             <TrendingUp size={20} className="text-indigo-600" />
-            Mức độ tiến bộ theo thời gian
+            Mức độ tiến bộ
           </h3>
-          <p className="text-sm text-gray-500">Thống kê điểm số và tỷ lệ hoàn thành bài tập</p>
+          <p className="text-sm text-gray-500">Thống kê điểm số và tỷ lệ hoàn thành</p>
         </div>
-        <select className="text-xs border border-gray-200 rounded-lg px-3 py-1.5 outline-none bg-gray-50 text-gray-600">
-          <option>6 tháng gần nhất</option>
-          <option>3 tháng gần nhất</option>
-        </select>
+
+        <div className="flex items-center gap-2 bg-gray-50 p-1 rounded-xl border border-gray-100">
+          <button
+            onClick={() => setFilter('7days')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-all ${
+              filter === '7days' ? 'bg-white shadow-sm text-indigo-600' : 'text-gray-500 hover:text-gray-700'
+            }`}
+          >
+            7 Ngày
+          </button>
+          <button
+            onClick={() => setFilter('1month')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-all ${
+              filter === '1month' ? 'bg-white shadow-sm text-indigo-600' : 'text-gray-500 hover:text-gray-700'
+            }`}
+          >
+            1 Tháng
+          </button>
+          <button
+            onClick={() => setFilter('5months')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-all ${
+              filter === '5months' ? 'bg-white shadow-sm text-indigo-600' : 'text-gray-500 hover:text-gray-700'
+            }`}
+          >
+            5 Tháng
+          </button>
+        </div>
       </div>
 
-      <div className="h-[300px] w-full">
+      {/* Chart Area */}
+      <div className="h-[320px] w-full">
         <ResponsiveContainer width="100%" height="100%">
-          <AreaChart data={data} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+          <AreaChart data={currentData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
             <defs>
               <linearGradient id="colorScore" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor="#4f46e5" stopOpacity={0.1}/>
-                <stop offset="95%" stopColor="#4f46e5" stopOpacity={0}/>
+                <stop offset="5%" stopColor="#4f46e5" stopOpacity={0.15}/>
+                <stop offset="95%" stopColor="#4f46e5" stopOpacity={0.01}/>
+              </linearGradient>
+              <linearGradient id="colorComp" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="5%" stopColor="#10b981" stopOpacity={0.1}/>
+                <stop offset="95%" stopColor="#10b981" stopOpacity={0}/>
               </linearGradient>
             </defs>
-            <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f0f0f0" />
+            
+            <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f3f4f6" />
+            
             <XAxis 
               dataKey="name" 
               axisLine={false} 
               tickLine={false} 
-              tick={{fill: '#9ca3af', fontSize: 12}}
-              dy={10}
+              tick={{fill: '#6b7280', fontSize: 11}}
+              dy={15}
             />
+            
             <YAxis 
               axisLine={false} 
               tickLine={false} 
-              tick={{fill: '#9ca3af', fontSize: 12}}
+              tick={{fill: '#9ca3af', fontSize: 11}}
+              domain={[0, 100]}
             />
-            <Tooltip 
-              contentStyle={{ borderRadius: '12px', border: 'none', boxShadow: '0 10px 15px -3px rgba(0,0,0,0.1)' }}
-            />
-            <Legend verticalAlign="top" align="right" iconType="circle" wrapperStyle={{paddingBottom: '20px', fontSize: '12px'}} />
             
+            <Tooltip 
+              cursor={{ stroke: '#e5e7eb', strokeWidth: 2 }}
+              contentStyle={{ 
+                borderRadius: '16px', 
+                border: 'none', 
+                boxShadow: '0 20px 25px -5px rgba(0,0,0,0.1), 0 10px 10px -5px rgba(0,0,0,0.04)',
+                padding: '12px'
+              }}
+            />
+            
+            <Legend 
+              verticalAlign="top" 
+              align="right" 
+              iconType="circle" 
+              wrapperStyle={{paddingBottom: '25px', fontSize: '12px', fontWeight: 500}} 
+            />
+            
+            {/* Area Điểm trung bình */}
             <Area 
               name="Điểm trung bình"
               type="monotone" 
@@ -88,15 +154,20 @@ const StudentProgressChart: React.FC<Props> = ({ data = defaultData }) => {
               strokeWidth={3}
               fillOpacity={1} 
               fill="url(#colorScore)" 
+              animationDuration={800}
             />
+            
+            {/* Area % Hoàn thành */}
             <Area 
               name="% Hoàn thành"
               type="monotone" 
               dataKey="completion" 
               stroke="#10b981" 
               strokeWidth={2}
-              fill="transparent"
+              fillOpacity={1}
+              fill="url(#colorComp)"
               strokeDasharray="5 5"
+              animationDuration={1000}
             />
           </AreaChart>
         </ResponsiveContainer>

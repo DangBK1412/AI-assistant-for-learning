@@ -44,7 +44,7 @@ func ToUserResponse(u models.User) UserResponse {
 	return UserResponse{
 		ID:       u.ID,
 		Username: u.Username,
-		Fullname: u.Fullname,
+		Fullname: u.FullName,
 		Email:    u.Email,
 		Role:     u.Role,
 	}

@@ -98,7 +98,7 @@ func (s *Service) GetStudentProgressList(classID *uint, topicID *uint) ([]Studen
 
 		info := StudentShortInfo{
 			StudentID:    int(p.StudentID),
-			FullName:     p.Student.Fullname,
+			FullName:     p.Student.FullName,
 			MasteryScore: p.MasteryScore,
 			Status:       status,
 		}

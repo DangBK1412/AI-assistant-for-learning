@@ -13,6 +13,34 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
+  
+  ollama:
+    image: ollama/ollama:latest
+    container_name: ollama
+    volumes:
+      - ${OLLAMA_MODELS_PATH}:/root/.ollama/models
+    ports:
+      - "11434:11434"
+    restart: unless-stopped
+    networks:
+      - math-network
+    environment:
+      - OLLAMA_KEEP_ALIVE=-1 # reduce timeout for model loading, set -1 to disable timeout
+    profiles: ["services"]
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+      start_period: 5s
+    # if you have GPU NVIDIA, remove comment (delete #) below:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
 
   postgres:
     image: ankane/pgvector:v0.5.1 # postgres with vector db extension
@@ -44,7 +72,7 @@ services:
     profiles: ["services"]
     restart: unless-stopped
     volumes:
-      - D:/DACNTT/backend/core-backend/uploads:/app/uploads
+      - ./backend/core-backend/uploads:/app/uploads # local storage - comment this if change to other storage
       - ./backend/core-backend/configs/models-AI/qwen2.5-3b/tokenizer.json:/app/tokenizer.json:ro
     environment:
       - DB_HOST=postgres
@@ -62,7 +90,6 @@ services:
     env_file:
       - .env
     healthcheck:
-      # Kiểm tra endpoint /health mỗi 10 giây
       test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
       interval: 3s
       timeout: 3s
@@ -76,18 +103,22 @@ services:
     networks:
       - math-network
 
-  ai-service: # should run local instead of build 
+  ai-service:
     build: ./backend/ai-service
     container_name: python_ai
     restart: unless-stopped
-    command: python -m celery -A tasks worker --loglevel=info --concurrency=2 -P solo 
     working_dir: /app
+    ports:
+      - "5000:5000"
     volumes:
-      - D:/DACNTT/backend/core-backend/uploads:/app/uploads:ro
-      - C:/AI_Models:/app/AI_Models # temp change to C: disk instead
+      - ./backend/core-backend/uploads:/app/uploads:ro
+      - ${AI_MODELS_STORE_PATH}:/app/AI_Models
     networks:
         - math-network
+    env_file:
+      - .env
     environment:
+      - OLLAMA_HOST=http://ollama:11434
       - HF_HOME=/app/AI_Models
       - SENTENCE_TRANSFORMERS_HOME=/app/AI_Models
       - PYTHONPATH=/app
@@ -99,6 +130,9 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
+      ollama:
+        condition: service_healthy
+    # if you have GPU NVIDIA, remove comment (delete #) below:
     deploy:
       resources:
         reservations:
@@ -148,5 +182,4 @@ volumes:
   pgdata:
   uploads_data:
   frontend_dist:
-  hf_model_data:
-
+  ollama_data:

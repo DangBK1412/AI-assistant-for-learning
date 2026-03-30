@@ -12,15 +12,17 @@ import (
 
 type AcademicRepository interface {
 	CreateClassroom(classroom *models.Class) error
-	GetClassroomByID(classroomID uint) (*models.Class, error)
 	CreateSemester(semester *models.Semester) error
+
+	GetClassroomByID(classroomID uint) (*models.Class, error)
 	GetSemesterByID(semesterID uint) (*models.Semester, error)
-	AssignStudentToClass(studentID uint, classID uint) error
-	AssignStudentsToClassBulk(enrollments []models.ClassEnrollment) error
 	GetStudentGradeByID(studentID uint) (uint, error)
 	GetClassesByTeacher(teacherID uint, page, pageSize int, semesterID uint) ([]models.Class, int64, error)
 	GetStudentsByClassID(classID uint, page, pageSize int) ([]models.User, int64, error)
 	GetActiveSemester() (*models.Semester, error)
+
+	AssignStudentToClass(studentID uint, classID uint) error
+	AssignStudentsToClassBulk(enrollments []models.ClassEnrollment) error
 
 	// WithTransaction(fn func(tx *gorm.DB) error) error
 	NewWithDB(tx *gorm.DB) *Repository
@@ -65,8 +67,6 @@ func (r *Repository) GetSemesterByID(semesterID uint) (*models.Semester, error) 
 
 func (r *Repository) CreateSemester(semester *models.Semester) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
-		// Bước 1: Hủy kích hoạt TẤT CẢ các học kỳ đang active trước đó
-		// Sử dụng .Where("1 = 1") hoặc không điều kiện để đảm bảo dọn sạch
 		if err := tx.Model(&models.Semester{}).
 			Where("is_active = ?", true).
 			Update("is_active", false).Error; err != nil {

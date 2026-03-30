@@ -1,15 +1,10 @@
-# STAGE 1: Builder
+# STAGE 1: Builder (Giữ nguyên)
 FROM python:3.11-slim AS builder
-
 RUN apt-get update && apt-get install -y \
-    build-essential \
-    libpq-dev \
-    libmupdf-dev \
+    build-essential libpq-dev libmupdf-dev \
     && rm -rf /var/lib/apt/lists/*
-
 WORKDIR /app
 COPY requirements.txt .
-
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir \
     --index-url https://pypi.org/simple \
@@ -21,28 +16,31 @@ FROM python:3.11-slim
 
 # Cài đặt runtime dependencies
 RUN apt-get update && apt-get install -y \
-    libpq5 \
-    libmupdf-dev \
+    libpq5 libmupdf-dev tesseract-ocr libtesseract-dev tesseract-ocr-vie \
     && rm -rf /var/lib/apt/lists/*
 
-# 1. TẠO USER ĐỂ TRÁNH CHẠY ROOT (BẢO MẬT & TRÁNH LỖI PERMISSION)
+# 1. Tạo user và thư mục
 RUN useradd -m -u 1000 celeryuser
 WORKDIR /app
+# Tạo sẵn folder để mount volume và đảm bảo quyền sở hữu
+RUN mkdir -p /app/AI_Models && chown -R celeryuser:celeryuser /app/AI_Models
 
-# 2. TẠO THƯ MỤC CACHE VÀ CẤP QUYỀN TRƯỚC
-RUN mkdir -p /app/hf_cache && chown -R celeryuser:celeryuser /app/hf_cache
-# Biến môi trường để các thư viện AI luôn dùng folder này
-ENV HF_HOME=/app/hf_cache
-ENV SENTENCE_TRANSFORMERS_HOME=/app/hf_cache
+# 2. CẤU HÌNH BIẾN MÔI TRƯỜNG CHẠY OFFLINE (QUAN TRỌNG)
+ENV HF_HOME=/app/AI_Models
+ENV SENTENCE_TRANSFORMERS_HOME=/app/AI_Models
+# Ép các thư viện không được dùng internet để tải model
+ENV TRANSFORMERS_OFFLINE=1
+ENV HF_DATASETS_OFFLINE=1
 
-# Copy thư viện từ builder
+# 3. Copy thư viện từ builder
 COPY --from=builder /usr/local/lib/python3.11/site-packages /usr/local/lib/python3.11/site-packages
 COPY --from=builder /usr/local/bin /usr/local/bin
 
+# 4. Copy source code và phân quyền
 COPY . .
 RUN chown -R celeryuser:celeryuser /app
+RUN chmod +x /app/start.sh
 
-# Chuyển sang dùng user mới tạo
 USER celeryuser
 
-CMD ["celery", "-A", "tasks", "worker", "--loglevel=info", "-P", "solo"]
+CMD ["/app/start.sh"]

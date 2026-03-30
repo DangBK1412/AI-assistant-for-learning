@@ -29,7 +29,6 @@ export interface Student {
   full_name: string;
   email: string;
   role: string;
-  // Các field khác từ model User của bạn
 }
 
 export interface PaginatedResponse<T> {

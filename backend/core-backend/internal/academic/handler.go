@@ -81,9 +81,9 @@ func (h *Handler) CreateSemester(c *gin.Context) {
 	}
 
 	semester := models.Semester{
-		Year:     input.AcademicYear, // Map "AcademicYear" của DTO vào "Year" của Model
-		Term:     input.Term,
-		IsActive: true,
+		AcademicYear: input.AcademicYear, // Map "AcademicYear" của DTO vào "Year" của Model
+		Term:         input.Term,
+		IsActive:     true,
 	}
 
 	if err := h.svc.CreateSemester(&semester); err != nil {

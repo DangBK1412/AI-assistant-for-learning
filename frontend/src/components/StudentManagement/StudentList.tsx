@@ -154,7 +154,7 @@ const AddStudentModal = ({ isOpen, onClose, classId, className }: {
 interface StudentListProps {
   classId: number;
   className: string;
-  onSelectStudent: (id: string) => void;
+  onSelectStudent: (id: string, full_name: string) => void;
 }
 
 const StudentList: React.FC<StudentListProps> = ({ classId, className, onSelectStudent }) => {
@@ -221,7 +221,7 @@ const StudentList: React.FC<StudentListProps> = ({ classId, className, onSelectS
                   <td className="px-6 py-4 text-gray-500 text-xs italic">Hoạt động</td>
                   <td className="px-6 py-4 text-center">
                     <button 
-                      onClick={() => onSelectStudent(String(s.id))}
+                      onClick={() => onSelectStudent(String(s.id), s.full_name)}
                       className="p-2 text-indigo-600 hover:bg-indigo-100 rounded-full transition"
                     >
                       <Eye size={18} />

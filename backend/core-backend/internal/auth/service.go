@@ -74,7 +74,7 @@ func (s *Service) CreateAccount(creatorRole string, input RegisterRequest) (*mod
 	user := &models.User{
 		Username:     input.Username,
 		PasswordHash: string(hashed),
-		Fullname:     input.Fullname,
+		FullName:     input.Fullname,
 		Email:        input.Email,
 		Role:         input.Role,
 	}
@@ -173,7 +173,7 @@ func (s *Service) ProcessBulkToCSV(file io.Reader, classID uint, creatorRole str
 		students = append(students, &models.User{
 			Username:     strings.Split(email, "@")[0],
 			Email:        email,
-			Fullname:     fullname, // Sử dụng giá trị từ file CSV
+			FullName:     fullname, // Sử dụng giá trị từ file CSV
 			Role:         "student",
 			PasswordHash: string(hashed),
 			IsActive:     true, // Đảm bảo tài khoản mới luôn active
@@ -242,7 +242,7 @@ func (s *Service) ProcessBulkToExcel(file io.Reader, classID uint, creatorRole s
 		students = append(students, &models.User{
 			Username:     strings.Split(email, "@")[0],
 			Email:        email,
-			Fullname:     fullname, // Sử dụng giá trị từ file Excel
+			FullName:     fullname, // Sử dụng giá trị từ file Excel
 			Role:         "student",
 			PasswordHash: string(hashed),
 			IsActive:     true,

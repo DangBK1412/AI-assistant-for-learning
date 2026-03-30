@@ -37,6 +37,8 @@ func main() {
 
 	runMigration(db)
 
+	database.Seed(db)
+
 	uploadDir := os.Getenv("UPLOAD_DIR")
 	if uploadDir == "" {
 		uploadDir = "./uploads"
@@ -56,7 +58,7 @@ func main() {
 	authService := auth.NewService(authRepo, academicService)
 	learningResourceService := learningresource.NewService(localStorage, learningResourceRepo, celeryClient)
 	reportService := report.NewService(reportRepo)
-	chatService := chat.NewService(chatRepo, reportService, cfg.AiServiceURL, cfg.AI, localStorage)
+	chatService := chat.NewService(chatRepo, reportService, cfg.AiServiceURL, cfg.AI, localStorage, cfg.InternalKey)
 
 	// init app container
 	app := &app.AppContainer{
@@ -66,15 +68,6 @@ func main() {
 		ChatService:             chatService,
 		ReportService:           reportService,
 	}
-
-	// ai service health check before start server
-	// ai_err := chat.WaitForAIService(cfg.AiServiceURL, 10)
-	// if ai_err != nil {
-	// 	fmt.Println(ai_err)
-	// 	// os.Exit(1) // crash container for restart
-	// }
-
-	// startCron(db)
 
 	r := routes.SetupRouter(app)
 
@@ -118,19 +111,16 @@ func runMigration(db *gorm.DB) {
 
 // celery worker for background task
 func initCelery(redisURL string) (*gocelery.CeleryClient, *redis.Pool) {
-	// 1. Kiểm tra env và gán mặc định chuẩn cho Docker
 	if redisURL == "" {
 		redisURL = "redis://redis:6379"
 	}
 
-	// 2. Parse URL cẩn thận
 	u, err := url.Parse(redisURL)
 	if err != nil {
 		log.Fatalf("Invalid Redis URL: %v", err)
 	}
 
 	redisAddr := u.Host
-	// Nếu URL là "redis:6379" (không có redis://), u.Host sẽ trống
 	if redisAddr == "" {
 		if u.Path != "" {
 			redisAddr = u.Path // Trường hợp URL chỉ là "redis:6379"

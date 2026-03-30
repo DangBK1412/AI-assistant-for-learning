@@ -1,41 +1,29 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Bot, User, ThumbsUp, ThumbsDown, MessageSquare, Send, Search } from 'lucide-react';
 import { useTypewriter } from '../../hooks/useTypewriter';
 import MarkdownRenderer from '../MarkdownRenderer';
+import type { Message } from './ChatType';
 
 /* =======================
     Types
 ======================= */
-type StepItem = {
-    title: string;
-    content: string;
-    formula?: string;
-};
-
-interface Message {
-    id: number;
-    sender: 'user' | 'bot';
-    text?: string;
-    imageUrl?: string;
-    isOptimistic?: boolean;
-    steps?: StepItem[] | null;
-    isStreaming?: boolean;
-}
 
 interface ChatBubbleProps {
     msg: Message;
     onFeedback?: (messageId: number, type: 'up' | 'down', comment?: string) => void;
     onImageClick?: (url: string) => void; // call for zoom modal
+    onQuizAnswer: (isCorrect: boolean) => void;
 }
 
 /* =======================
     Component
 ======================= */
-const ChatBubble: React.FC<ChatBubbleProps> = ({ msg, onFeedback, onImageClick }) => {
+const ChatBubble: React.FC<ChatBubbleProps> = ({ msg, onFeedback, onImageClick, onQuizAnswer }) => {
     const isUser = msg.sender === 'user';
     const [showComment, setShowComment] = useState(false);
     const [comment, setComment] = useState('');
     const [voted, setVoted] = useState<'up' | 'down' | null>(null);
+    const [selectedOption, setSelectedOption] = useState<number | null>(null);
 
     const shouldAnimate = !isUser && msg.isStreaming;
     const animatedText = useTypewriter(msg.text ?? '', 10, shouldAnimate || false);
@@ -45,6 +33,10 @@ const ChatBubble: React.FC<ChatBubbleProps> = ({ msg, onFeedback, onImageClick }
         if (type === 'down') setShowComment(true); // comment on downvote
         if (onFeedback) onFeedback(msg.id, type);
     };
+
+    useEffect(() => {
+        setSelectedOption(null);
+    }, [msg.id]);
 
     const submitComment = () => {
         if (!comment.trim()) return;
@@ -103,6 +95,7 @@ const ChatBubble: React.FC<ChatBubbleProps> = ({ msg, onFeedback, onImageClick }
                             </div>
                         )}
 
+
                         {/* 2. Render Text (text only) */}
                         {(animatedText || msg.text) && (
                             <div className={msg.imageUrl ? "mt-2" : ""}>
@@ -127,6 +120,43 @@ const ChatBubble: React.FC<ChatBubbleProps> = ({ msg, onFeedback, onImageClick }
                                         )}
                                     </div>
                                 ))}
+                            </div>
+                        )}
+
+                        {/* HIỂN THỊ CÂU HỎI TRẮC NGHIỆM NẾU CÓ */}
+                        {msg.quizData && (
+                            <div className="mt-4 space-y-2 border-t border-gray-100 pt-4">
+                                <p className="font-bold text-sm text-gray-700 mb-3">Chọn đáp án đúng:</p>
+                                {msg.quizData.options.map((option, idx) => (
+                                    <button
+                                        key={idx}
+                                        onClick={() => {
+                                            setSelectedOption(idx);
+                                            // Fire the callback to notify the parent
+                                            const isCorrect = idx === msg.quizData?.correctAnswer;
+                                            onQuizAnswer(isCorrect);
+                                        }
+                                        }
+                                        disabled={selectedOption !== null}
+                                        className={`w-full text-left p-3 rounded-xl border text-sm transition-all flex items-center gap-3
+                                            ${selectedOption === null ? 'hover:bg-indigo-50 border-gray-200' :
+                                                idx === msg.quizData?.correctAnswer ? 'bg-green-50 border-green-500 text-green-700' :
+                                                    selectedOption === idx ? 'bg-red-50 border-red-500 text-red-700' : 'bg-gray-50 border-gray-100 opacity-60'}
+                                        `}
+                                    >
+                                        <span className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 border ${selectedOption === idx ? 'bg-current border-transparent text-white' : 'border-gray-300'}`}>
+                                            {String.fromCharCode(65 + idx)}
+                                        </span>
+                                        {option}
+                                    </button>
+                                ))}
+
+                                {selectedOption !== null && msg.quizData.explanation && (
+                                    <div className="mt-3 p-3 bg-blue-50 rounded-lg text-xs text-blue-800 animate-in slide-in-from-bottom-2">
+                                        <span className="font-bold">Giải thích: </span>
+                                        {msg.quizData.explanation}
+                                    </div>
+                                )}
                             </div>
                         )}
                     </div>

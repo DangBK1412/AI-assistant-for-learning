@@ -63,9 +63,9 @@ type SemesterResponse struct {
 func ToSemesterResponse(s models.Semester) SemesterResponse {
 	return SemesterResponse{
 		ID:           s.ID,
-		Year:         s.Year,
+		Year:         s.AcademicYear,
 		Term:         s.Term,
-		SemesterName: fmt.Sprintf("%s - Kỳ %d", s.Year, s.Term),
+		SemesterName: fmt.Sprintf("%s - Kỳ %d", s.AcademicYear, s.Term),
 		IsActive:     s.IsActive,
 		StartDate:    s.StartDate,
 		EndDate:      s.EndDate,
@@ -76,7 +76,7 @@ func ToStudentListResponse(c models.User) StudentListResponse {
 	resp := StudentListResponse{
 		ID:       c.ID,
 		Username: c.Username,
-		Fullname: c.Fullname,
+		Fullname: c.FullName,
 		Email:    c.Email,
 		Role:     c.Role,
 		IsActive: c.IsActive,
@@ -97,14 +97,14 @@ func ToClassResponse(c models.Class) ClassResponse {
 	// Kiểm tra pointer Teacher từ GORM Preload
 	if c.Teacher != nil {
 		resp.TeacherID = c.TeacherID
-		resp.TeacherName = c.Teacher.Fullname
+		resp.TeacherName = c.Teacher.FullName
 	} else {
 		resp.TeacherName = "Chưa phân công"
 	}
 
 	// Kiểm tra pointer Semester từ GORM Preload
 	if c.Semester != nil {
-		resp.SemesterName = fmt.Sprintf("%s - Kỳ %d", c.Semester.Year, c.Semester.Term)
+		resp.SemesterName = fmt.Sprintf("%s - Kỳ %d", c.Semester.AcademicYear, c.Semester.Term)
 		resp.IsActive = c.Semester.IsActive
 	} else {
 		resp.SemesterName = "N/A"

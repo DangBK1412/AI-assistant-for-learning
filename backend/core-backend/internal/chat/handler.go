@@ -2,8 +2,11 @@ package chat
 
 import (
 	"fmt"
+	"io"
+	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -21,103 +24,6 @@ func NewHandler(svc ChatService) *Handler {
 type MathRequest struct {
 	Expression string `json:"expression" binding:"required"`
 }
-
-// func (h *Handler) Solve(c *gin.Context) {
-// 	var req MathRequest
-// 	if err := c.ShouldBindJSON(&req); err != nil {
-// 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request"})
-// 		return
-// 	}
-
-// 	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
-// 	defer cancel()
-
-// 	jsonData, err := json.Marshal(req)
-// 	if err != nil {
-// 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Internal server error"})
-// 		return
-// 	}
-
-// 	httpReq, err := http.NewRequestWithContext(
-// 		ctx, "POST",
-// 		h.AIServiceURL+"/solve",
-// 		bytes.NewBuffer(jsonData),
-// 	)
-
-// 	if err != nil {
-// 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create request to AI Service"})
-// 		return
-// 	}
-
-// 	httpReq.Header.Set("Content-Type", "application/json")
-
-// 	// Send request to Python AI Service
-// 	// resp, err := h.svc.HTTPClient.Do(httpReq)
-
-// 	if err != nil {
-// 		c.JSON(http.StatusInternalServerError, gin.H{"error": "AI Service is unreachable or timed out"})
-// 		return
-// 	}
-// 	defer resp.Body.Close() // defer is a wait to avoid memory leak
-
-// 	// Read response from AI Service
-// 	var aiResult map[string]interface{}
-// 	if err := json.NewDecoder(resp.Body).Decode(&aiResult); err != nil {
-// 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Invalid response from AI Service"})
-// 		return
-// 	}
-
-// 	// return the result to client
-// 	c.JSON(http.StatusOK, gin.H{
-// 		"source":  "Go Backend",
-// 		"ai_data": aiResult,
-// 	})
-// }
-
-// func (h *Handler) HealthCheck(c *gin.Context) {
-// 	c.JSON(
-// 		http.StatusOK,
-// 		gin.H{"status": "healthy"},
-// 	)
-// }
-
-// // private endpoint
-// func CallAI(payload []byte) ([]byte, error) {
-// 	req, _ := http.NewRequest(
-// 		"POST",
-// 		"http://ai-service:8000/v1/chat/completions",
-// 		bytes.NewBuffer(payload),
-// 	)
-
-// 	req.Header.Set("Content-Type", "application/json")
-// 	req.Header.Set(
-// 		"X-Internal-Service-Key",
-// 		os.Getenv("AI_INTERNAL_SERVICE_KEY"),
-// 	)
-
-// 	client := &http.Client{Timeout: 30 * time.Second}
-// 	resp, err := client.Do(req)
-// 	if err != nil {
-// 		return nil, err
-// 	}
-// 	defer resp.Body.Close()
-
-// 	return io.ReadAll(resp.Body)
-// }
-
-// // public endpoint
-// func ChatHandler(w http.ResponseWriter, r *http.Request) {
-// 	body, _ := io.ReadAll(r.Body)
-
-// 	aiResp, err := CallAI(body)
-// 	if err != nil {
-// 		http.Error(w, "AI service error", 500)
-// 		return
-// 	}
-
-// 	w.Header().Set("Content-Type", "application/json")
-// 	w.Write(aiResp)
-// }
 
 func (h *Handler) SolveMock(c *gin.Context) {
 	var req struct {
@@ -166,42 +72,59 @@ func (h *Handler) SendMessage(c *gin.Context) {
 
 	val, exists := c.Get("userID")
 	if !exists {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Không tìm thấy userID trong context"})
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
 		return
 	}
 	studentID := val.(uint)
-	classID := 1 // mock data
+	classID := 1
 
 	var input struct {
 		Content string `json:"content" binding:"required"`
 	}
-
 	if err := c.ShouldBindJSON(&input); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "message required"})
 		return
 	}
 
-	// 1. Đếm token của User Input
-	userTokenCount := h.svc.GetTokenCount(input.Content)
+	// --- PHẦN 2: THIẾT LẬP STREAM HEADERS ---
+	c.Writer.Header().Set("Content-Type", "text/event-stream")
+	c.Writer.Header().Set("Cache-Control", "no-cache")
+	c.Writer.Header().Set("Connection", "keep-alive")
+	c.Writer.Header().Set("Transfer-Encoding", "chunked")
 
-	// 2. Gọi Service để xử lý tin nhắn
-	aiMsg, err := h.svc.ProcessMessage(uint(sessionID), studentID, uint(classID), input.Content)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "System error"})
-		return
-	}
+	// Tạo channels để giao tiếp giữa goroutine xử lý và luồng stream
+	dataChan := make(chan string, 10)
+	errChan := make(chan error, 1)
 
-	// 3. Đếm token của AI Response
-	aiTokenCount := h.svc.GetTokenCount(aiMsg.Content)
+	// Chạy Service trong một Goroutine tách biệt
+	go func() {
+		defer close(dataChan)
+		if err := h.svc.ProcessMessageStream(uint(sessionID), studentID, uint(classID), input.Content, dataChan); err != nil {
+			errChan <- err
+		}
+	}()
 
-	// 4. Trả về JSON kèm theo thông số Usage
-	c.JSON(http.StatusOK, gin.H{
-		"data": aiMsg,
-		"usage": gin.H{
-			"prompt_tokens":     userTokenCount,
-			"completion_tokens": aiTokenCount,
-			"total_tokens":      userTokenCount + aiTokenCount,
-		},
+	c.Stream(func(w io.Writer) bool {
+		select {
+		case data, ok := <-dataChan:
+			if !ok {
+				// Gửi thông báo kết thúc để Frontend biết
+				fmt.Fprintf(w, "data: [DONE]\n\n")
+				return false
+			}
+			// Ghi dữ liệu trực tiếp xuống kết nối HTTP
+			fmt.Fprintf(w, "%s\n\n", strings.TrimSpace(data))
+			return true
+
+		case err := <-errChan:
+			log.Printf("Streaming Error: %v", err)
+			fmt.Fprintf(w, "data: {\"error\": \"Internal Server Error\"}\n\n")
+			return false
+
+		case <-c.Request.Context().Done():
+			log.Println("Client closed connection")
+			return false
+		}
 	})
 }
 

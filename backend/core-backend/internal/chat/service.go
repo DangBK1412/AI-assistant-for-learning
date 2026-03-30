@@ -1,11 +1,15 @@
 package chat
 
 import (
+	"bufio"
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/DangBK1412/backend/core-backend/configs"
@@ -16,7 +20,8 @@ import (
 )
 
 type ChatService interface {
-	ProcessMessage(sessionID uint, studentID uint, classID uint, content string) (*models.Message, error)
+	ProcessMessageStream(sessionID, studentID, classID uint, content string, dataChan chan<- string) error
+	// ProcessMessageMock(sessionID uint, studentID uint, classID uint, content string) (*models.Message, error)
 	CreateNewChatSession(studentID uint, classID uint, title string) (*models.ChatSession, error)
 	ProcessImageUpload(dto UploadImageDTO) (map[string]interface{}, error)
 	GetTokenCount(text string) int
@@ -29,45 +34,71 @@ type Service struct {
 	HTTPClient    *http.Client
 	aiConfig      *configs.AIConfig
 	storage       storage.Storage
+	InternalKey   string
 }
 
 func NewService(
 	repo ChatRepository, reportService report.ReportService, aiURL string,
-	aiConfig *configs.AIConfig, storage storage.Storage) *Service {
+	aiConfig *configs.AIConfig, storage storage.Storage, internalKey string) *Service {
 	return &Service{
 		repo:          repo,
 		reportService: reportService,
 		AIServiceURL:  aiURL,
 		HTTPClient: &http.Client{
-			Timeout: time.Second * 30,
+			Timeout: time.Minute * 5,
 		},
-		aiConfig: aiConfig,
-		storage:  storage,
+		aiConfig:    aiConfig,
+		storage:     storage,
+		InternalKey: internalKey,
 	}
 }
 
-func WaitForAIService(aiURL string, maxRetries int) error {
-	client := &http.Client{
-		Timeout: 5 * time.Second,
+func (s *Service) CallPythonAIStream(prompt string, w io.Writer) error {
+	reqBody := map[string]interface{}{
+		"model":       "qwen2.5:3b",
+		"messages":    []map[string]string{{"role": "user", "content": prompt}},
+		"temperature": 0.7,
+		"max_tokens":  1024,
+		"stream":      true, // Bật stream cho Python
 	}
 
-	for i := 1; i <= maxRetries; i++ {
-		resp, err := client.Get(aiURL + "/health")
-		if err == nil {
-			defer resp.Body.Close()
+	jsonData, _ := json.Marshal(reqBody)
+	url := fmt.Sprintf("%s/v1/chat/completions", s.AIServiceURL)
 
-			if resp.StatusCode == http.StatusOK {
-				fmt.Println("AI service ready")
-				return nil
+	req, _ := http.NewRequest("POST", url, bytes.NewBuffer(jsonData))
+	req.Header.Set("Content-Type", "application/json")
+	if s.aiConfig != nil {
+		req.Header.Set("X-Internal-Key", s.InternalKey)
+	}
+
+	resp, err := s.HTTPClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	reader := bufio.NewReader(resp.Body)
+	for {
+		line, err := reader.ReadBytes('\n')
+		if err != nil {
+			if err == io.EOF {
+				break
 			}
+			return err
 		}
-		fmt.Printf("Waiting for AI service... (%d/%d)\n", i, maxRetries)
-		time.Sleep(2 * time.Second)
+
+		// Ghi trực tiếp dòng này xuống Response của Client (Frontend)
+		w.Write(line)
+
+		// Ép Go đẩy dữ liệu đi ngay (Flush)
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
 	}
-	return fmt.Errorf("AI service not available")
+	return nil
 }
 
-func (s *Service) ProcessMessage(sessionID uint, studentID uint, classID uint, content string) (*models.Message, error) {
+func (s *Service) ProcessMessageMock(sessionID uint, studentID uint, classID uint, content string) (*models.Message, error) {
 	// 1. Lưu tin nhắn của học sinh
 	userMsg := &models.Message{
 		SessionID:  sessionID,
@@ -102,6 +133,77 @@ func (s *Service) ProcessMessage(sessionID uint, studentID uint, classID uint, c
 	}
 
 	return aiMsg, err
+}
+
+func (s *Service) ProcessMessageStream(sessionID, studentID, classID uint, content string, dataChan chan<- string) error {
+	// 1. Lưu tin nhắn User vào DB (Vẫn làm đồng bộ trước khi stream)
+	userMsg := &models.Message{
+		SessionID:  sessionID,
+		SenderRole: "user",
+		Content:    content,
+	}
+	s.repo.SaveMessage(userMsg)
+
+	// 2. Gọi Python AI với stream=true
+	reqBody := map[string]interface{}{
+		"model":       "qwen2.5:3b",
+		"messages":    []map[string]string{{"role": "user", "content": content}},
+		"stream":      true,
+		"temperature": 0.7,
+	}
+	jsonData, _ := json.Marshal(reqBody)
+
+	req, _ := http.NewRequestWithContext(
+		context.Background(),
+		"POST",
+		s.AIServiceURL+"/v1/chat/completions",
+		bytes.NewBuffer(jsonData),
+	)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Internal-Key", s.InternalKey)
+
+	resp, err := s.HTTPClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("AI Service Do failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	// 3. Đọc stream từ Python và đẩy vào channel
+	reader := bufio.NewReader(resp.Body)
+	var fullContent bytes.Buffer
+
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			if err == io.EOF {
+				break
+			}
+			return err
+		}
+		if line == "\n" || line == "" {
+			continue
+		}
+
+		// Gửi nguyên dòng "data: {...}" về channel để Handler xử lý
+		dataChan <- line
+
+		// Lưu lại nội dung để cuối cùng lưu vào DB
+		if strings.HasPrefix(line, "data: ") && !strings.Contains(line, "[DONE]") {
+			var chunk struct {
+				Content string `json:"content"`
+			}
+			json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &chunk)
+			fullContent.WriteString(chunk.Content)
+		}
+	}
+
+	// 4. Sau khi stream xong, lưu tin nhắn Assistant vào DB
+	aiMsg := &models.Message{
+		SessionID:  sessionID,
+		SenderRole: "assistant",
+		Content:    fullContent.String(),
+	}
+	return s.repo.SaveMessage(aiMsg)
 }
 
 // MOCK AI FUNCTION

@@ -1,0 +1,31 @@
+{
+  "database": {
+    "host": "postgres",
+    "host_local": "localhost",
+    "port": 5432,
+    "port_local": 6543,
+    "user": "admin_pro123",
+    "password": "StrongestAdminPass!@#",
+    "name": "math_assistant",
+    "ssl_mode": "disable"
+  },
+  "redis": {
+    "host": "redis",
+    "host_local": "localhost",
+    "port": 6379,
+    "broker_url_docker": "redis://redis:6379/0",
+    "broker_url_local": "redis://localhost:6379/0"
+  },
+  "app": {
+    "port": 8080,
+    "jwt_secret": "alskdjsadksjdkjk@!123",
+    "internal_service_key": "svc-go-ai-secret",
+    "ai_service_url": "http://ai-service:8000",
+    "ai_service_url_local": "http://localhost:8000"
+  },
+  "ai_service": {
+    "upload_dir": "D:\\DACNTT\\backend\\core-backend\\uploads",
+    "model_path": "C:\\AI_Models\\vietnamese-sbert",
+    "offline_mode": true
+  }
+}

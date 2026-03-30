@@ -174,7 +174,34 @@ CREATE TABLE messages (
 );
 
 -- =========================
--- 6. INDEXES & TRIGGERS
+-- AI FEEDBACK & QUALITY CONTROL
+-- =========================
+CREATE TABLE ai_feedbacks (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,     -- Người feedback
+    message_id INTEGER REFERENCES messages(id) ON DELETE CASCADE, -- ID tin nhắn của AI được feedback
+    
+    -- Loại lỗi hoặc đánh giá
+    feedback_category VARCHAR(50) CHECK (
+        feedback_category IN ('error', 'inaccurate', 'other', 'correct_but_complex')
+    ) NOT NULL, 
+    
+    rating INTEGER CHECK (rating BETWEEN 1 AND 5),               -- Đánh giá sao (1-5)
+    comment TEXT,                                                -- Góp ý chi tiết từ người dùng
+    
+    -- Trạng thái duyệt thay đổi (Dành cho Admin/Teacher kiểm soát chất lượng AI)
+    review_status VARCHAR(20) DEFAULT 'pending' CHECK (
+        review_status IN ('pending', 'reviewed', 'ignored', 'applied')
+    ),
+    reviewer_note TEXT,                                          -- Ghi chú của người duyệt
+    reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- =========================
+-- INDEXES & TRIGGERS
 -- =========================
 -- Index cho Vector Search (Cực kỳ quan trọng cho hiệu năng RAG)
 CREATE INDEX idx_chunks_vector ON document_chunks USING ivfflat (embedding vector_cosine_ops) WITH (lists = 100);
@@ -186,6 +213,9 @@ CREATE INDEX idx_messages_session ON messages(session_id);
 CREATE INDEX idx_docs_class ON documents(class_id);
 CREATE INDEX idx_docs_status ON documents(processing_status);
 
+CREATE INDEX idx_feedback_message ON ai_feedbacks(message_id);
+CREATE INDEX idx_feedback_status ON ai_feedbacks(review_status);
+
 -- Áp dụng trigger cập nhật thời gian
 CREATE TRIGGER update_users_modtime BEFORE UPDATE ON users FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
 CREATE TRIGGER update_docs_modtime BEFORE UPDATE ON documents FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
@@ -194,18 +224,6 @@ CREATE TRIGGER update_tr_modtime BEFORE UPDATE ON teacher_resources FOR EACH ROW
 CREATE TRIGGER update_chats_modtime BEFORE UPDATE ON chat_sessions FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
 CREATE TRIGGER update_messages_modtime BEFORE UPDATE ON messages FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
 
--- =========================
--- 7. SEED DATA (Dữ liệu mẫu cho Demo)
--- =========================
-INSERT INTO users (username, password_hash, full_name, role, is_active)
-VALUES ('admin', '$2a$10$inbxpCEiiHEi.JNiH.REhOSqfZE7PdO3qq7VJ5Du0QGV8uX2d9JXW', 'Admin Demo', 'admin', TRUE);
-
-INSERT INTO users (username, password_hash, full_name, role, is_active)
-VALUES ('teacher_hung', '$2a$10$inbxpCEiiHEi.JNiH.REhOSqfZE7PdO3qq7VJ5Du0QGV8uX2d9JXW', 'ThS. Vũ Đình Hồng', 'teacher', TRUE);
-
-INSERT INTO semesters (academic_year, term, is_active) VALUES ('2025-2026', 1, TRUE);
-
-INSERT INTO classes (class_name, grade_level, teacher_id, semester_id) 
-VALUES ('Toán Học Lớp 9A', 9, 2, 1);
-
-INSERT INTO topics (topic_name, grade_level) VALUES ('Căn bậc hai - Căn bậc ba', 9);
+CREATE TRIGGER update_feedbacks_modtime 
+BEFORE UPDATE ON ai_feedbacks 
+FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();

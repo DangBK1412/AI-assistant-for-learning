@@ -54,7 +54,7 @@ func (s *Service) CreateClassroom(classroom *models.Class) error {
 	// 4. Kiểm tra thời hạn học kỳ (Dùng UTC để đồng nhất nếu server chạy trên Docker/Cloud)
 	if time.Now().After(activeSemester.EndDate) {
 		return fmt.Errorf("không thể tạo lớp: năm học %s đã kết thúc vào ngày %s",
-			activeSemester.Year, activeSemester.EndDate.Format("02/01/2006"))
+			activeSemester.AcademicYear, activeSemester.EndDate.Format("02/01/2006"))
 	}
 
 	// 5. Kiểm tra khối lớp (Middle School: 6-9)

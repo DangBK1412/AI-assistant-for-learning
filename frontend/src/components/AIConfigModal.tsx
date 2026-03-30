@@ -67,7 +67,7 @@ const AIConfigModal: React.FC<AIConfigModalProps> = ({
     icon: React.ReactNode
   ) => {
     const currentLevel = config[key];
-    const info = CONFIG_LABELS[key][currentLevel - 1];
+    const info = CONFIG_LABELS[key][currentLevel - 1] || { label: 'Không xác định', color: 'text-gray-400' };
 
     return (
       <div className="space-y-4">

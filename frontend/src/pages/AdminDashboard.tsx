@@ -47,9 +47,9 @@ const AdminDashboard: React.FC = () => {
   // 2. States Dữ liệu
   const [displayUsers, setDisplayUsers] = useState<UserAccount[]>([]);
   const [aiConfig, setAiConfig] = useState({
-    detailLevel: 70,
-    promptFrequency: 40,
-    difficulty: 50
+    detailLevel: 3,
+    promptFrequency: 2,
+    difficulty: 2
   });
 
   // Nguồn dữ liệu Mock gốc

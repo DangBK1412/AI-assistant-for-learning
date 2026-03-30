@@ -45,3 +45,40 @@ Thumbs.db
 .cache/
 hub/
 transformers_cache/
+
+# === BỔ SUNG THÊM ===
+
+# 1. Dữ liệu cực nặng (Đã được mount qua Volume)
+# Không cho phép copy các folder này vào image
+uploads/
+AI_Models/
+hf_cache/
+data/
+
+# 2. Python build & Dist
+# Tránh các file phát sinh khi cài đặt thư viện thủ công
+build/
+dist/
+*.egg-info/
+.installed.cfg
+pip-wheel-metadata/
+
+# 3. Project Metadata & Documentation
+README.md
+LICENSE
+.git
+.gitignore
+docs/
+
+# 4. Docker (Bản thân các file cấu hình không cần trong Image)
+Dockerfile
+docker-compose.yml
+docker-compose.override.yml
+.dockerignore
+
+# 5. OS & IDE rác
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.bak

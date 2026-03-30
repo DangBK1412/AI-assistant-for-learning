@@ -1,3 +1,5 @@
+# background task running
+
 import os
 import re
 import torch
@@ -13,12 +15,10 @@ from pgvector.psycopg import register_vector
 from sentence_transformers import SentenceTransformer
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
-# --- 0. Cấu hình Đường dẫn & Môi trường ---
 current_dir = Path(__file__).resolve().parent
 root_dir = current_dir.parent.parent
 env_path = root_dir / '.env'
 
-# ĐƯỜNG DẪN TESSERACT (Đã cài ở bước trước)
 pytesseract.pytesseract.tesseract_cmd = r'C:\Program Files\Tesseract-OCR\tesseract.exe'
 
 if env_path.exists():
@@ -35,14 +35,13 @@ def clean_text(text):
     text = re.sub(r'\s+', ' ', text).strip()
     return text
 
-# --- 1. Cấu hình Celery ---
 CELERY_BROKER = os.getenv("CELERY_BROKER_URL", "redis://localhost:6379/0")
 MODEL_LOCAL_PATH = r"C:\AI_Models\vietnamese-sbert"
 
 app = Celery("ai_tasks", broker=CELERY_BROKER)
 app.conf.update(
     broker_connection_retry_on_startup=True,
-    worker_prefetch_multiplier=1 # Quan trọng cho RTX 2050
+    worker_prefetch_multiplier=1
 )
 
 model_instance = None
@@ -58,7 +57,7 @@ def get_model():
         try:
             model_instance = SentenceTransformer(MODEL_LOCAL_PATH, device=device)
             if device == "cuda":
-                model_instance.half() # Tiết kiệm VRAM cho RTX 2050
+                model_instance.half() # Tiết kiệm VRAM
             print("--- [SUCCESS] AI Model is ready ---")
         except Exception as e:
             print(f"!!! [CRITICAL] Failed to load model: {e}")

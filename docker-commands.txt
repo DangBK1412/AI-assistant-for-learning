@@ -1,6 +1,7 @@
 1. LỆNH KHỞI CHẠY (RUN)
 # Khởi chạy toàn bộ hệ thống (chạy ngầm)
-docker compose up -d
+docker compose --profile services up -d (chạy tất cả)
+docker compose up -d postgres redis frontend go-core
 
 # Khởi chạy và ép buộc build lại image (khi sửa code Backend/AI/Frontend)
 docker compose up -d --build
@@ -41,3 +42,6 @@ docker compose down
 
 # Dừng tất cả (bao gồm cả bộ test) và XÓA SẠCH dữ liệu database (Reset hoàn toàn)
 docker compose --profile test down -v
+
+# pull lại model vào ollama
+docker exec -it ollama ollama pull qwen2.5:3b
