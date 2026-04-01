@@ -12,6 +12,7 @@ type ReportRepository interface {
 	GetDB() *gorm.DB
 	SaveMistake(mistake *models.MistakeLog) error
 	GetStudentProgressList(classID *uint, topicID *uint) ([]models.StudentProgress, error)
+	GetHardestTopics(classID *uint, gradeLevel *uint, limit int) ([]HardestTopicResponse, error)
 }
 
 type Repository struct {
@@ -100,4 +101,72 @@ func (r *Repository) GetStudentProgressList(classID *uint, topicID *uint) ([]mod
 	data, _, err := r.StudentProgress.GetWithScopes(0, 0, scopes...)
 
 	return data, err
+}
+
+func (r *Repository) GetHardestTopics(classID *uint, gradeLevel *uint, limit int) ([]HardestTopicResponse, error) {
+	var results []HardestTopicResponse
+	var scopes []func(*gorm.DB) *gorm.DB
+
+	// 1. Scope: Join với bảng topics để lấy tên và khối lớp
+	scopes = append(scopes, func(db *gorm.DB) *gorm.DB {
+		return db.Table("mistake_logs").
+			Select("mistake_logs.topic_id, topics.topic_name, topics.grade_level, " +
+				"COUNT(DISTINCT mistake_logs.student_id) as total_user, " +
+				"COUNT(mistake_logs.id) as total_mistake").
+			Joins("JOIN topics ON topics.id = mistake_logs.topic_id")
+	})
+
+	// 2. Filter: Class ID (lọc trong mistake_logs)
+	if classID != nil && *classID > 0 {
+		scopes = append(scopes, func(db *gorm.DB) *gorm.DB {
+			return db.Where("mistake_logs.class_id = ?", *classID)
+		})
+	}
+
+	// 3. Filter: Grade Level (lọc qua bảng topics)
+	if gradeLevel != nil && *gradeLevel > 0 {
+		scopes = append(scopes, func(db *gorm.DB) *gorm.DB {
+			return db.Where("topics.grade_level = ?", *gradeLevel)
+		})
+	}
+
+	// 4. Group & Order
+	scopes = append(scopes, func(db *gorm.DB) *gorm.DB {
+		return db.Group("mistake_logs.topic_id, topics.topic_name, topics.grade_level").
+			Order("total_mistake DESC")
+	})
+
+	// 5. Thực thi qua BaseRepository (MistakeLogs)
+	// Sử dụng Scan để map kết quả Aggregate vào struct kết quả
+	query := r.db.Model(&models.MistakeLog{}).Scopes(scopes...)
+
+	// Lưu ý: GetWithScopes thường trả về []T (MistakeLog), nhưng ở đây ta cần Aggregate data
+	// nên ta sẽ dùng query trực tiếp hoặc tùy biến một chút từ query đã build qua Scopes
+	err := query.Limit(limit).Scan(&results).Error
+	if err != nil {
+		return nil, err
+	}
+
+	// 6. Lấy Top Mistake Type cho từng topic trong kết quả
+	for i := range results {
+		var topType string
+		r.db.Table("mistake_logs").
+			Select("mistake_type").
+			Where("topic_id = ?", results[i].TopicID).
+			// Nếu có filter class/grade ở trên thì cũng nên áp dụng ở đây để đồng nhất
+			Scopes(func(db *gorm.DB) *gorm.DB {
+				if classID != nil && *classID > 0 {
+					return db.Where("class_id = ?", *classID)
+				}
+				return db
+			}).
+			Group("mistake_type").
+			Order("COUNT(id) DESC").
+			Limit(1).
+			Scan(&topType)
+
+		results[i].TopMistake = topType
+	}
+
+	return results, nil
 }

@@ -41,7 +41,7 @@ const Layout: React.FC = () => {
     { name: 'Trợ lý AI', path: '/chat', icon: <MessageSquare size={20} />, roles: ['student', 'teacher', 'admin'] },
     { name: 'Quản trị', path: '/admin', icon: <LayoutDashboard size={20} />, roles: ['admin'] },
     { name: 'Feedback', path: '/admin/feedback', icon: <MessageSquareQuote size={20} />, roles: ['admin'] },
-    { name: 'Lớp học', path: '/class', icon: <GraduationCap size={20} />, roles: ['admin', 'teacher'] },
+    { name: 'Lớp học', path: '/class', icon: <GraduationCap size={20} />, roles: ['teacher'] },
   ];
 
   // Fetch học kỳ hiện tại

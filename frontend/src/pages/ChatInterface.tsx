@@ -327,7 +327,7 @@ const ChatInterface: React.FC = () => {
                 onImageClick={setZoomUrl}
                 onQuizAnswer={handleQuizAnswer} />
             ))}
-            {isTyping && (
+            {/* {isTyping && (
               <div className="flex items-center gap-3 text-sm text-indigo-500 font-medium italic animate-pulse mt-4">
                 <div className="flex gap-1">
                   <span className="w-1.5 h-1.5 bg-indigo-500 rounded-full animate-bounce"></span>
@@ -336,7 +336,7 @@ const ChatInterface: React.FC = () => {
                 </div>
                 AI đang xử lý...
               </div>
-            )}
+            )} */}
             <div ref={messagesEndRef} />
           </div>
         </div>

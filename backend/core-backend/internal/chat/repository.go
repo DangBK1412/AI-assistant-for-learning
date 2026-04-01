@@ -14,6 +14,7 @@ type ChatRepository interface {
 	GetMessagesByUser(studentID uint, role string, page, pageSize int) ([]models.Message, int64, error)
 	GetUserSessions(studentID uint, page, pageSize int) ([]models.ChatSession, int64, error)
 	GetMessagesBySession(sessionID uint, lastMessageID uint, pageSize int) ([]models.Message, error)
+	WithTransaction(fn func(txRepo ChatRepository) error) error
 }
 
 type Repository struct {
@@ -112,4 +113,10 @@ func (r *Repository) GetMessagesBySession(sessionID uint, lastMessageID uint, pa
 	// Sau đó ở Service hoặc Frontend, bạn có thể đảo ngược lại mảng
 	// để tin nhắn mới nằm ở dưới cùng theo đúng UI.
 	return messages, err
+}
+
+func (r *Repository) WithTransaction(fn func(txRepo ChatRepository) error) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		return fn(NewRepository(tx)) // NewRepository returns *Repository which implements the interface
+	})
 }

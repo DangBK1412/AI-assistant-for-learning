@@ -9,6 +9,7 @@ import (
 type ReportService interface {
 	SaveMistake(mistake *models.MistakeLog) error
 	GetTopicReport(topicID uint, classID uint) (*TopicReportResponse, error)
+	GetTopHardestTopics(classID *uint, gradeLevel *uint) ([]HardestTopicResponse, error)
 }
 
 type Service struct {
@@ -106,4 +107,8 @@ func (s *Service) GetStudentProgressList(classID *uint, topicID *uint) ([]Studen
 	}
 
 	return studentInfos, nil
+}
+
+func (s *Service) GetTopHardestTopics(classID *uint, gradeLevel *uint) ([]HardestTopicResponse, error) {
+	return s.repo.GetHardestTopics(classID, gradeLevel, 10)
 }

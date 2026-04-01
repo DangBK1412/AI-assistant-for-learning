@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { GraduationCap, Plus } from 'lucide-react';
+import { GraduationCap, Plus, LayoutGrid, Info } from 'lucide-react';
 import ClassList from '../components/StudentManagement/ClassList';
 import CreateClassModal from '../components/StudentManagement/CreateClassModal';
 import ClassDetailView from '../components/StudentManagement/ClassDetailView';
 import StudentDetailView from '../components/StudentManagement/StudentDetailView';
+import DifficultTopicsCard from '../components/Report/DifficultTopicsCard';
 import { academicService } from '../services/academic';
 
 const StudentManagement: React.FC = () => {
@@ -55,15 +56,57 @@ const StudentManagement: React.FC = () => {
     );
   }
 
-  // 2. Màn hình Danh sách học sinh trong lớp
+  // 2. Màn hình Danh sách học sinh trong lớp (CẬP NHẬT TẠI ĐÂY)
   if (viewState.classId) {
     return (
-      <ClassDetailView 
-        classId={viewState.classId} 
-        className={viewState.className} 
-        onBack={handleBackToClasses} 
-        onSelectStudent={handleSelectStudent}
-      />
+      <div className="bg-gray-50 min-h-screen">
+        {/* Container chính bao bọc ClassDetailView và Thống kê */}
+        <div className="p-8 space-y-8">
+          {/* Header phụ cho View chi tiết lớp */}
+          <div className="flex items-center justify-between mb-2">
+            <div className="flex items-center gap-3">
+               <div className="p-2 bg-indigo-100 rounded-lg text-indigo-600">
+                  <LayoutGrid size={24} />
+               </div>
+               <div>
+                  <h1 className="text-2xl font-bold text-gray-800">Lớp {viewState.className}</h1>
+                  <p className="text-gray-500 text-sm">Quản lý danh sách và phân tích học tập</p>
+               </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 xl:grid-cols-3 gap-8">
+            {/* Cột trái: Danh sách học sinh (Chiếm 2/3) */}
+            <div className="xl:col-span-2">
+              <ClassDetailView 
+                classId={viewState.classId} 
+                className={viewState.className} 
+                onBack={handleBackToClasses} 
+                onSelectStudent={handleSelectStudent}
+              />
+            </div>
+
+            {/* Cột phải: Thống kê chủ đề khó của lớp (Chiếm 1/3) */}
+            <div className="xl:col-span-1 space-y-6">
+              <div className="sticky top-8">
+                <DifficultTopicsCard 
+                  mode="class" 
+                  filterId={viewState.classId} 
+                  title={`Chủ đề khó nhất - ${viewState.className}`}
+                />
+                
+                {/* Thông tin bổ sung (Optional) */}
+                <div className="mt-4 p-4 bg-blue-50 border border-blue-100 rounded-xl flex gap-3 text-blue-700 shadow-sm">
+                  <Info size={20} className="shrink-0" />
+                  <p className="text-xs leading-relaxed">
+                    Dữ liệu được tổng hợp dựa trên các lỗi sai (Mistake Logs) của học sinh trong lớp <b>{viewState.className}</b>.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
     );
   }
 

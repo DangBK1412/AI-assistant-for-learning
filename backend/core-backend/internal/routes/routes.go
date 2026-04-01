@@ -118,7 +118,7 @@ func registerChatRoutes(routeGroup *gin.RouterGroup, svc chat.ChatService) {
 		chatGroup.GET("/:session_id/messages", handler.GetChatHistoryHandler)
 
 		chatGroup.POST("/upload-image", handler.UploadImage)
-		chatGroup.POST("/solve", handler.SolveMock)
+		// chatGroup.POST("/solve", handler.SolveMock)
 	}
 
 	admin := chatGroup.Group("/admin").Use(RoleMiddleware("admin", "teacher"))
@@ -132,6 +132,9 @@ func registerAcademicRoutes(routeGroup *gin.RouterGroup, service academic.Academ
 	handler := academic.NewHandler(service)
 	academic := routeGroup.Group("/academic")
 
+	academic.GET("/semesters/active-semester", handler.GetCurrentSemester)
+	academic.GET("/students/:id", handler.GetStudentGradeByStudentID)
+
 	academic_protected := academic.Group("/")
 	academic_protected.Use(
 		AuthMiddleware(),
@@ -139,12 +142,10 @@ func registerAcademicRoutes(routeGroup *gin.RouterGroup, service academic.Academ
 	{
 		academic_protected.GET("/classrooms/:id", handler.GetClassroomByID)
 		academic_protected.POST("/classrooms", handler.CreateClassroom)
-		academic_protected.GET("/students/:id", handler.GetStudentGradeByStudentID)
 		academic_protected.GET("/classrooms", handler.GetMyClasses)
 		academic_protected.GET("/classrooms/:id/students", handler.GetStudentsInClass)
 
 		academic_protected.POST("/semesters", handler.CreateSemester)
-		academic_protected.GET("/semesters/active-semester", handler.GetCurrentSemester)
 	}
 }
 
@@ -173,11 +174,11 @@ func registerReportRoutes(routeGroup *gin.RouterGroup, service report.ReportServ
 
 	report_protected := report.Group("/")
 	report_protected.Use(
-		AuthMiddleware(),
-		RoleMiddleware(models.RoleAdmin),
+		RoleMiddleware(models.RoleAdmin, models.RoleTeacher),
 	)
 	{
 		report_protected.GET("/topics/:id", handler.GetTopicReport)
+		report_protected.GET("/hardest-topics", handler.GetHardestTopics)
 	}
 }
 

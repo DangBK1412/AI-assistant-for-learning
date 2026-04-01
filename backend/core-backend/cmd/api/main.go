@@ -60,7 +60,8 @@ func main() {
 	authService := auth.NewService(authRepo, academicService)
 	learningResourceService := learningresource.NewService(localStorage, learningResourceRepo, celeryClient)
 	reportService := report.NewService(reportRepo)
-	chatService := chat.NewService(chatRepo, reportService, cfg.AiServiceURL, cfg.AI, localStorage, cfg.InternalKey)
+	chatService := chat.NewService(
+		chatRepo, reportService, cfg.AiServiceURL, cfg.AI, localStorage, cfg.InternalKey, celeryClient, redisPool)
 	feedbackService := feedback.NewService(feedbackRepo)
 
 	// init app container

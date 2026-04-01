@@ -13,15 +13,6 @@ docker compose up -d postgres
 # Xem trạng thái các container (Kiểm tra DB đã "healthy" chưa)
 docker compose ps
 
-# Xem log thời gian thực của Backend (go_core)
-docker compose logs -f core-backend
-
-# Xem log thời gian thực của AI Service (python_ai)
-docker compose logs -f ai-service
-
-# Xem log của Frontend (react_frontend)
-docker compose logs -f frontend
-
 3. LỆNH CHẠY TEST (TESTING)
 # Chạy toàn bộ Unit & Integration Test bên trong Docker
 docker compose --profile test up tester

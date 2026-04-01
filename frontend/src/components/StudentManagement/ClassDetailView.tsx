@@ -16,10 +16,10 @@ const ClassDetailView: React.FC<ClassDetailViewProps> = ({ classId, className, o
         <button onClick={onBack} className="flex items-center gap-2 text-indigo-600 hover:underline font-medium">
           <ArrowLeft size={20} /> Quay lại danh sách lớp học
         </button>
-        <div className="text-right">
+        {/* <div className="text-right">
           <h2 className="text-2xl font-bold text-gray-800">Lớp {className}</h2>
           <p className="text-sm text-gray-500">Quản lý thành viên & Tiến độ</p>
-        </div>
+        </div> */}
       </div>
       
       <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">

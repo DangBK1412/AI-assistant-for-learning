@@ -173,6 +173,32 @@ CREATE TABLE messages (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+-- =========================================
+-- 6. STUDENT MONITORING & PROGRESS (NEW)
+-- =========================================
+
+CREATE TABLE mistake_logs (
+    id SERIAL PRIMARY KEY,
+    student_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    class_id INTEGER REFERENCES classes(id) ON DELETE SET NULL,
+    topic_id INTEGER REFERENCES topics(id) ON DELETE SET NULL,
+    mistake_type VARCHAR(100), -- Loại lỗi (Logic, Tính toán, Kiến thức...)
+    message_id INTEGER REFERENCES messages(id) ON DELETE SET NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE student_progress (
+    id SERIAL PRIMARY KEY,
+    student_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    topic_id INTEGER NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
+    last_interaction_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    mastery_score FLOAT DEFAULT 0.0, -- Điểm thông thạo (0.0 -> 1.0)
+    total_problems_solved INTEGER DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(student_id, topic_id) -- Mỗi học sinh có 1 bản ghi tiến độ cho 1 topic
+);
+
 -- =========================
 -- AI FEEDBACK & QUALITY CONTROL
 -- =========================
@@ -213,17 +239,20 @@ CREATE INDEX idx_messages_session ON messages(session_id);
 CREATE INDEX idx_docs_class ON documents(class_id);
 CREATE INDEX idx_docs_status ON documents(processing_status);
 
+CREATE INDEX idx_mistake_student ON mistake_logs(student_id);
+CREATE INDEX idx_mistake_topic ON mistake_logs(topic_id);
+CREATE INDEX idx_progress_student ON student_progress(student_id);
+CREATE INDEX idx_progress_topic ON student_progress(topic_id);
+
 CREATE INDEX idx_feedback_message ON ai_feedbacks(message_id);
 CREATE INDEX idx_feedback_status ON ai_feedbacks(review_status);
 
 -- Áp dụng trigger cập nhật thời gian
 CREATE TRIGGER update_users_modtime BEFORE UPDATE ON users FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
+CREATE TRIGGER update_semesters_modtime BEFORE UPDATE ON semesters FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
+CREATE TRIGGER update_classes_modtime BEFORE UPDATE ON classes FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
 CREATE TRIGGER update_docs_modtime BEFORE UPDATE ON documents FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
-CREATE TRIGGER update_kb_modtime BEFORE UPDATE ON knowledge_base FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
-CREATE TRIGGER update_tr_modtime BEFORE UPDATE ON teacher_resources FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
 CREATE TRIGGER update_chats_modtime BEFORE UPDATE ON chat_sessions FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
 CREATE TRIGGER update_messages_modtime BEFORE UPDATE ON messages FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
-
-CREATE TRIGGER update_feedbacks_modtime 
-BEFORE UPDATE ON ai_feedbacks 
-FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
+CREATE TRIGGER update_progress_modtime BEFORE UPDATE ON student_progress FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
+CREATE TRIGGER update_feedbacks_modtime BEFORE UPDATE ON ai_feedbacks FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();

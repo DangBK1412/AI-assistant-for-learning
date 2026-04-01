@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
 )
@@ -24,42 +23,6 @@ func NewHandler(svc ChatService) *Handler {
 // data structure for math request
 type MathRequest struct {
 	Expression string `json:"expression" binding:"required"`
-}
-
-func (h *Handler) SolveMock(c *gin.Context) {
-	var req struct {
-		Message string `json:"message"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Dữ liệu không hợp lệ"})
-		return
-	}
-
-	time.Sleep(1 * time.Second)
-
-	c.JSON(http.StatusOK, gin.H{
-		"detected_text": fmt.Sprintf("Câu hỏi của bạn: %s", req.Message),
-		"solution":      "Dựa trên yêu cầu, đây là lời giải cho phương trình bậc hai $ax^2 + bx + c = 0$.",
-		"steps": []gin.H{
-			{
-				"title":   "Bước 1: Xác định hệ số",
-				"content": "Giả sử ta có phương trình $x^2 - 5x + 6 = 0$. Các hệ số là $a=1, b=-5, c=6$.",
-			},
-			{
-				"title": "Bước 2: Tính biệt thức Delta",
-				// FIX: \Delta -> \\Delta
-				"content": "Công thức: $\\Delta = b^2 - 4ac$.",
-				"formula": "\\Delta = (-5)^2 - 4 \\cdot 1 \\cdot 6 = 1",
-			},
-			{
-				"title": "Bước 3: Kết luận nghiệm",
-				// FIX: \Delta -> \\Delta
-				"content": "Vì $\\Delta > 0$, phương trình có hai nghiệm phân biệt.",
-				// FIX: \frac, \pm, \sqrt, \Delta đều cần thêm dấu \ phía trước
-				"formula": "x_{1,2} = \\frac{-b \\pm \\sqrt{\\Delta}}{2a} \\Rightarrow x_1=3, x_2=2",
-			},
-		},
-	})
 }
 
 // POST /chat-sessions/:id
