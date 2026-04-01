@@ -4,6 +4,7 @@ import (
 	"github.com/DangBK1412/backend/core-backend/internal/academic"
 	"github.com/DangBK1412/backend/core-backend/internal/auth"
 	"github.com/DangBK1412/backend/core-backend/internal/chat"
+	"github.com/DangBK1412/backend/core-backend/internal/feedback"
 	learningresource "github.com/DangBK1412/backend/core-backend/internal/learning-resource"
 	"github.com/DangBK1412/backend/core-backend/internal/report"
 )
@@ -15,4 +16,5 @@ type AppContainer struct {
 	ReportService           report.ReportService
 	ChatService             chat.ChatService
 	LearningResourceService learningresource.ResourceService
+	FeedbackService         feedback.FeedbackService
 }

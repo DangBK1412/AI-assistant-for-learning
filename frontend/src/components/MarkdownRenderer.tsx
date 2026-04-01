@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
@@ -10,26 +10,42 @@ interface Props {
 }
 
 const MarkdownRenderer: React.FC<Props> = ({ content }) => {
-  // Hàm xử lý chuỗi trước khi đưa vào bộ render
   const formatContent = (text: string) => {
-    if (!text) return '';
-    return text
-      // Thay thế các ký tự xuống dòng giả từ JSON (nếu có)
-      .replace(/\\n/g, '\n')
-      // Đảm bảo khoảng cách chuẩn cho các khối $$ công thức $$
-      .replace(/\s?\$\$\s?/g, '\n$$\n');
-  };
+  if (!text) return '';
+  
+  return text
+    // 1. Ép các dấu $ bị AI xuống dòng quay trở lại cùng 1 dòng với nội dung
+    .replace(/\n\s*\$\s*\n/g, ' $ ') 
+    .replace(/\$\s*\n/g, '$ ')
+    .replace(/\n\s*\$/g, ' $')
+    
+    // 2. Chuyển đổi các ký hiệu toán học thay thế về chuẩn $
+    .replace(/\\\(/g, '$')
+    .replace(/\\\)/g, '$')
+    .replace(/\\\[/g, '\n$$\n')
+    .replace(/\\\]/g, '\n$$\n')
+
+    // 3. Đảm bảo khối $$ luôn có dòng trống bao quanh để remark-math nhận diện đúng
+    // Nhưng chỉ áp dụng cho $$, không áp dụng cho $ đơn
+    .replace(/(?<!\$)\$\$(?!\$)/g, '\n$$\n'); 
+};
 
   return (
-    <div className="prose prose-sm max-w-none break-words text-inherit overflow-x-auto overflow-y-hidden">
+    <div className="prose prose-sm max-w-none break-words text-inherit overflow-x-auto">
       <ReactMarkdown
-        remarkPlugins={[remarkMath]}
-        rehypePlugins={[rehypeKatex, rehypeRaw]}
+        remarkPlugins={[[remarkMath, { singleDollarTextMath: true }]]}
+        rehypePlugins={[
+          [rehypeKatex, { 
+            throwOnError: false, // Không hiện lỗi đỏ chói khi LaTeX sai
+            strict: false        // Bỏ qua các lệnh KaTeX không hiểu thay vì crash
+          }],
+          rehypeRaw
+        ]}
       >
-        {formatContent(content)} 
+        {formatContent(content)}
       </ReactMarkdown>
     </div>
   );
 };
 
-export default MarkdownRenderer;
+export default memo(MarkdownRenderer);

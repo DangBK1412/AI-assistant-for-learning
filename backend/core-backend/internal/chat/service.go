@@ -22,9 +22,12 @@ import (
 type ChatService interface {
 	ProcessMessageStream(sessionID, studentID, classID uint, content string, dataChan chan<- string) error
 	// ProcessMessageMock(sessionID uint, studentID uint, classID uint, content string) (*models.Message, error)
-	CreateNewChatSession(studentID uint, classID uint, title string) (*models.ChatSession, error)
+	CreateNewChatSession(studentID uint, classID *uint, title string) (*models.ChatSession, error)
 	ProcessImageUpload(dto UploadImageDTO) (map[string]interface{}, error)
 	GetTokenCount(text string) int
+	GetUserChatHistory(studentID uint, role string, page, pageSize int) ([]models.Message, int64, error)
+	GetSessionsByStudent(studentID uint, page, pageSize int) ([]models.ChatSession, int64, error)
+	GetChatHistory(sessionID uint, lastMessageID uint, pageSize int) ([]models.Message, error)
 }
 
 type Service struct {
@@ -221,7 +224,7 @@ func (s *Service) mockAIAnalyzer(input string) (string, report.AIAnalysisDTO) {
 	}
 }
 
-func (s *Service) CreateNewChatSession(studentID uint, classID uint, title string) (*models.ChatSession, error) {
+func (s *Service) CreateNewChatSession(studentID uint, classID *uint, title string) (*models.ChatSession, error) {
 	if title == "" {
 		title = "New Chat Session - " + time.Now().Format("02/01 15:04")
 	}
@@ -234,7 +237,7 @@ func (s *Service) CreateNewChatSession(studentID uint, classID uint, title strin
 
 	session := &models.ChatSession{
 		StudentID:     studentID,
-		ClassID:       &cID,
+		ClassID:       cID,
 		Title:         title,
 		SessionStatus: "active",
 	}
@@ -293,4 +296,26 @@ func (s *Service) ProcessImageUpload(dto UploadImageDTO) (map[string]interface{}
 	}
 
 	return mockAI, nil
+}
+
+func (s *Service) GetUserChatHistory(studentID uint, role string, page, pageSize int) ([]models.Message, int64, error) {
+	if page <= 0 {
+		page = 1
+	}
+	if pageSize <= 0 {
+		pageSize = 20
+	}
+
+	return s.repo.GetMessagesByUser(studentID, role, page, pageSize)
+}
+
+func (s *Service) GetSessionsByStudent(studentID uint, page, pageSize int) ([]models.ChatSession, int64, error) {
+	return s.repo.GetUserSessions(studentID, page, pageSize)
+}
+
+func (s *Service) GetChatHistory(sessionID uint, lastMessageID uint, pageSize int) ([]models.Message, error) {
+	if pageSize <= 0 {
+		pageSize = 20
+	}
+	return s.repo.GetMessagesBySession(sessionID, lastMessageID, pageSize)
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/DangBK1412/backend/core-backend/internal/app"
 	"github.com/DangBK1412/backend/core-backend/internal/auth"
 	"github.com/DangBK1412/backend/core-backend/internal/chat"
+	"github.com/DangBK1412/backend/core-backend/internal/feedback"
 	learningresource "github.com/DangBK1412/backend/core-backend/internal/learning-resource"
 	"github.com/DangBK1412/backend/core-backend/internal/models"
 	"github.com/DangBK1412/backend/core-backend/internal/report"
@@ -52,6 +53,7 @@ func main() {
 	learningResourceRepo := learningresource.NewRepository(db)
 	reportRepo := report.NewRepository(db)
 	chatRepo := chat.NewRepository(db)
+	feedbackRepo := feedback.NewRepository(db)
 
 	// init service
 	academicService := academic.NewService(academicRepo)
@@ -59,6 +61,7 @@ func main() {
 	learningResourceService := learningresource.NewService(localStorage, learningResourceRepo, celeryClient)
 	reportService := report.NewService(reportRepo)
 	chatService := chat.NewService(chatRepo, reportService, cfg.AiServiceURL, cfg.AI, localStorage, cfg.InternalKey)
+	feedbackService := feedback.NewService(feedbackRepo)
 
 	// init app container
 	app := &app.AppContainer{
@@ -67,6 +70,7 @@ func main() {
 		LearningResourceService: learningResourceService,
 		ChatService:             chatService,
 		ReportService:           reportService,
+		FeedbackService:         feedbackService,
 	}
 
 	r := routes.SetupRouter(app)

@@ -152,7 +152,7 @@ CREATE TABLE questions (
 CREATE TABLE chat_sessions (
     id SERIAL PRIMARY KEY,
     student_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
-    class_id INTEGER REFERENCES classes(id),
+    class_id INTEGER REFERENCES classes(id) ON DELETE SET NULL,
     title VARCHAR(255),
     session_status VARCHAR(20) DEFAULT 'active',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,

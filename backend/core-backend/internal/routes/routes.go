@@ -7,6 +7,7 @@ import (
 	"github.com/DangBK1412/backend/core-backend/internal/app"
 	"github.com/DangBK1412/backend/core-backend/internal/auth" // auth handler
 	"github.com/DangBK1412/backend/core-backend/internal/chat"
+	"github.com/DangBK1412/backend/core-backend/internal/feedback"
 	learningresource "github.com/DangBK1412/backend/core-backend/internal/learning-resource"
 	"github.com/DangBK1412/backend/core-backend/internal/models"
 	"github.com/DangBK1412/backend/core-backend/internal/report"
@@ -54,6 +55,8 @@ func SetupRouter(container *app.AppContainer) *gin.Engine {
 		registerReportRoutes(protected, container.ReportService)
 		registerChatRoutes(protected, container.ChatService)
 		registerLearningResourceRoutes(protected, container.LearningResourceService)
+
+		registerFeedbackRoutes(protected, container.FeedbackService)
 	}
 
 	return router
@@ -99,16 +102,29 @@ func registerAuthRoutes(routeGroup *gin.RouterGroup, service auth.AuthService) {
 
 func registerChatRoutes(routeGroup *gin.RouterGroup, svc chat.ChatService) {
 	handler := chat.NewHandler(svc)
-	// register.GET("/health", h.HealthCheck)
-	chat := routeGroup.Group("/chat-sessions")
 
-	chat_protected := chat.Group("/")
-	chat_protected.Use(AuthMiddleware())
+	// Group chính cho Chat
+	chatGroup := routeGroup.Group("/chat-sessions")
+	chatGroup.Use(AuthMiddleware())
+
 	{
-		chat_protected.POST("", handler.CreateSession)
-		chat_protected.POST("/:id", handler.SendMessage)
-		chat_protected.POST("/upload-image", handler.UploadImage)
-		chat_protected.POST("/solve", handler.SolveMock)
+		chatGroup.GET("", handler.GetSessionsHandler)
+
+		chatGroup.POST("", handler.CreateSession)
+
+		chatGroup.POST("/:session_id/messages", handler.SendMessage)
+
+		// Hỗ trợ query param ?last_id=...&page_size=20 để scroll up
+		chatGroup.GET("/:session_id/messages", handler.GetChatHistoryHandler)
+
+		chatGroup.POST("/upload-image", handler.UploadImage)
+		chatGroup.POST("/solve", handler.SolveMock)
+	}
+
+	admin := chatGroup.Group("/admin").Use(RoleMiddleware("admin", "teacher"))
+	{
+		// Path: /chat-sessions/admin/students/123/sessions
+		admin.GET("/students/:student_id/sessions", handler.GetSessionsHandler)
 	}
 }
 
@@ -162,5 +178,27 @@ func registerReportRoutes(routeGroup *gin.RouterGroup, service report.ReportServ
 	)
 	{
 		report_protected.GET("/topics/:id", handler.GetTopicReport)
+	}
+}
+
+func registerFeedbackRoutes(routeGroup *gin.RouterGroup, service feedback.FeedbackService) {
+	handler := feedback.NewHandler(service)
+	fb := routeGroup.Group("/feedbacks")
+	{
+		fb.POST("", handler.SubmitFeedback)
+
+		admin := fb.Group("")
+		admin.Use(RoleMiddleware(models.RoleAdmin))
+		{
+			admin.GET("", handler.GetAllFeedbacks)
+			admin.GET("/:id", handler.GetFeedback)
+			admin.PATCH("/:id/review", handler.ReviewFeedback)
+		}
+	}
+
+	msgFeedbacks := routeGroup.Group("/messages/:id/feedbacks") // get feedbacks for a specific message
+	msgFeedbacks.Use(RoleMiddleware(models.RoleAdmin))
+	{
+		msgFeedbacks.GET("", handler.GetMessageFeedbacks)
 	}
 }

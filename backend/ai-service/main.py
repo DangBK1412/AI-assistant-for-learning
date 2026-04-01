@@ -8,6 +8,14 @@ from typing import List, Optional, AsyncGenerator
 from auth import verify_internal_key
 import ollama
 
+SYSTEM_PROMPT = (
+    "Bạn là trợ lý toán học EduAI. Quy tắc hiển thị:\n"
+    "1. CÔNG THỨC TRONG DÒNG: Luôn viết dạng $A = B$. Tuyệt đối KHÔNG xuống dòng sau dấu $.\n"
+    "2. CÔNG THỨC KHỐI: Chỉ dùng $$ khi công thức rất dài. Đặt $$ ở dòng riêng.\n"
+    "3. KÝ TỰ: Chỉ dùng ký tự Latinh (a, b, c, r, h...). KHÔNG dùng ký tự lạ.\n"
+    "4. NGÔN NGỮ: Giải thích ngắn gọn bằng tiếng Việt, công thức viết ngay sau dấu hai chấm."
+)
+
 app = FastAPI()
 
 # --- Models ---
@@ -21,7 +29,7 @@ class Message(BaseModel):
 class ChatRequest(BaseModel):
     model: str = "qwen2.5:3b"
     messages: List[Message]
-    temperature: Optional[float] = 0.7
+    temperature: Optional[float] = 0.1
     max_tokens: Optional[int] = 512
     stream: Optional[bool] = True  # Mặc định bật stream
 
@@ -46,7 +54,9 @@ async def ollama_stream_generator(model: str, messages: list, options: dict) -> 
             content = chunk['message']['content']
             if content:
                 # Format theo chuẩn OpenAI stream hoặc đơn giản hóa cho EduAI
-                data = json.dumps({"content": content})
+                processed_content = content.replace("\n$", " $").replace("$\n", "$ ")
+                
+                data = json.dumps({"content": processed_content})
                 yield f"data: {data}\n\n"
         
         yield "data: [DONE]\n\n"
@@ -56,10 +66,15 @@ async def ollama_stream_generator(model: str, messages: list, options: dict) -> 
 # Endpoint chuẩn OpenAI format (v1/chat/completions) - Hỗ trợ cả Stream và Normal
 @app.post("/v1/chat/completions")
 async def chat_completions(req: ChatRequest):
-    ollama_messages = [{"role": m.role, "content": m.content} for m in req.messages]
+    ollama_messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+    
+    for m in req.messages:
+        ollama_messages.append({"role": m.role, "content": m.content})
+        
     options = {
         "temperature": req.temperature,
         "num_predict": req.max_tokens,
+        "top_p": 0.9,
     }
 
     # 1. Xử lý chế độ STREAM
