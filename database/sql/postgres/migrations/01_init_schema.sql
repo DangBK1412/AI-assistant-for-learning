@@ -74,6 +74,7 @@ CREATE TABLE class_enrollments (
 CREATE TABLE documents (
     id SERIAL PRIMARY KEY,
     file_name VARCHAR(255) NOT NULL,
+    title VARCHAR(255) NOT NULL,
     file_path TEXT NOT NULL,
     file_size BIGINT,
     mime_type VARCHAR(100),
@@ -230,7 +231,8 @@ CREATE TABLE ai_feedbacks (
 -- INDEXES & TRIGGERS
 -- =========================
 -- Index cho Vector Search (Cực kỳ quan trọng cho hiệu năng RAG)
-CREATE INDEX idx_chunks_vector ON document_chunks USING ivfflat (embedding vector_cosine_ops) WITH (lists = 100);
+CREATE INDEX idx_chunks_vector_hnsw ON document_chunks 
+USING hnsw (embedding vector_cosine_ops);
 CREATE INDEX idx_kb_subject ON knowledge_base(subject_category);
 CREATE INDEX idx_kb_grade ON knowledge_base(grade_level);
 CREATE INDEX idx_tr_class ON teacher_resources(class_id);

@@ -14,16 +14,10 @@ export interface Lesson {
   id: number;
   title: string;
   grade_level: number;
-  content_text: string;
-  subject_category: string;
-  document_id: number;
-  document: {
-    id: number;
-    file_name: string;
-    file_path: string;
-    file_size: number;
-    mime_type: string;
-  };
+  file_name: string;
+  file_path: string;
+  file_size: number;
+  mime_type: string;
 }
 
 const Lessons: React.FC = () => {
@@ -206,7 +200,7 @@ const Lessons: React.FC = () => {
           <div className="flex-1 overflow-y-auto pr-2 custom-scrollbar">
             {lessons.length > 0 ? (
               lessons.map((lesson) => {
-                const fileName = lesson.document?.file_name || "Unknown File";
+                const fileName = lesson.file_name || "Unknown File";
 
                 const fileInfo = getFileIcon(fileName);
 
@@ -224,7 +218,7 @@ const Lessons: React.FC = () => {
 
                     </div>
                     <button
-                      onClick={() => handleViewDetail(lesson.document.id, lesson.title)}
+                      onClick={() => handleViewDetail(lesson.id, lesson.title)}
                       disabled={loadingFileId === lesson.id}
                       className="text-xs font-bold text-indigo-600 border border-indigo-100 bg-white px-4 py-1.5 rounded-lg hover:bg-indigo-600 hover:text-white transition-all disabled:opacity-50"
                     >

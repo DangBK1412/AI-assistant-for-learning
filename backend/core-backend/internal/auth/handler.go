@@ -139,7 +139,7 @@ func (h *Handler) Login(c *gin.Context) {
 
 	// TODO: if production, change domain to real one
 	// arg: (name, value, maxAge, path, domain, secure, httpOnly)
-	c.SetCookie("token", token, 3600*24, "/", "localhost", false, true)
+	c.SetCookie("token", token, 3600*24, "/", "localhost", false, true) // 1 day
 
 	c.JSON(http.StatusOK, gin.H{
 		"message": "Login successful",
@@ -263,30 +263,30 @@ func (h *Handler) GetAllStudents(c *gin.Context) {
 
 // PATCH /auth/users/:id/toggle-active
 func (h *Handler) ToggleUserActive(c *gin.Context) {
-    // 1. Lấy userID từ tham số truyền vào trên URL
-    idParam := c.Param("id")
-    userID, err := strconv.ParseUint(idParam, 10, 32)
-    if err != nil {
-        c.JSON(http.StatusBadRequest, gin.H{"error": "ID người dùng không hợp lệ"})
-        return
-    }
+	// 1. Lấy userID từ tham số truyền vào trên URL
+	idParam := c.Param("id")
+	userID, err := strconv.ParseUint(idParam, 10, 32)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "ID người dùng không hợp lệ"})
+		return
+	}
 
-    // 2. Kiểm tra quyền hạn (Chỉ Admin mới có quyền toggle trạng thái tài khoản)
-    val, _ := c.Get("role")
-    role := val.(string)
-    if role != "admin" {
-        c.JSON(http.StatusForbidden, gin.H{"error": "Bạn không có quyền thực hiện hành động này"})
-        return
-    }
+	// 2. Kiểm tra quyền hạn (Chỉ Admin mới có quyền toggle trạng thái tài khoản)
+	val, _ := c.Get("role")
+	role := val.(string)
+	if role != "admin" {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Bạn không có quyền thực hiện hành động này"})
+		return
+	}
 
-    // 3. Gọi Service để xử lý logic đảo ngược trạng thái is_active
-    err = h.svc.ToggleUserActive(uint(userID))
-    if err != nil {
-        c.JSON(http.StatusInternalServerError, gin.H{"error": "Không thể cập nhật trạng thái: " + err.Error()})
-        return
-    }
+	// 3. Gọi Service để xử lý logic đảo ngược trạng thái is_active
+	err = h.svc.ToggleUserActive(uint(userID))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Không thể cập nhật trạng thái: " + err.Error()})
+		return
+	}
 
-    c.JSON(http.StatusOK, gin.H{
-        "message": "Cập nhật trạng thái tài khoản thành công",
-    })
+	c.JSON(http.StatusOK, gin.H{
+		"message": "Cập nhật trạng thái tài khoản thành công",
+	})
 }

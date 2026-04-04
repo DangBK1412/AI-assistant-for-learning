@@ -20,6 +20,7 @@ type AcademicRepository interface {
 	GetClassesByTeacher(teacherID uint, page, pageSize int, semesterID uint) ([]models.Class, int64, error)
 	GetStudentsByClassID(classID uint, page, pageSize int) ([]models.User, int64, error)
 	GetActiveSemester() (*models.Semester, error)
+	GetClassIDByStudentID(studentID uint) (uint, error)
 
 	AssignStudentToClass(studentID uint, classID uint) error
 	AssignStudentsToClassBulk(enrollments []models.ClassEnrollment) error
@@ -186,4 +187,25 @@ func (r *Repository) GetActiveSemester() (*models.Semester, error) {
 		return nil, err
 	}
 	return &semester, nil
+}
+
+func (r *Repository) GetClassIDByStudentID(studentID uint) (uint, error) {
+    var classID uint
+
+    // Truy vấn lấy ClassID từ bảng enrollments gắn với học kỳ đang Active
+    err := r.db.Table("class_enrollments").
+        Select("class_enrollments.class_id").
+        Joins("JOIN classes ON classes.id = class_enrollments.class_id").
+        Joins("JOIN semesters ON semesters.id = classes.semester_id").
+        Where("class_enrollments.student_id = ?", studentID).
+        Where("semesters.is_active = ?", true).
+        Order("class_enrollments.enrolled_at DESC").
+        Limit(1).
+        Scan(&classID).Error
+
+    if err != nil {
+        return 0, err
+    }
+
+    return classID, nil
 }

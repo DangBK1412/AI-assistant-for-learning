@@ -60,6 +60,14 @@ export const chatService = {
     return response.data; // Backend trả về { data: [], pagination: {} }
   },
 
+  getSessionsByStudent: async (studentId: number, page = 1, pageSize = 10): Promise<PaginatedResponse<ChatSession>> => {
+    // Đường dẫn này phải khớp với route định nghĩa trong Go (ví dụ: /chat-sessions/student/:student_id)
+    const response = await api.get<PaginatedResponse<ChatSession>>(`/chat-sessions/students/${studentId}/sessions`, {
+      params: { page, page_size: pageSize }
+    });
+    return response.data;
+  },
+
   getChatHistory: async (sessionId: number, lastId?: number, pageSize = 20): Promise<HistoryResponse> => {
     const response = await api.get<HistoryResponse>(`/chat-sessions/${sessionId}/messages`, {
       params: {

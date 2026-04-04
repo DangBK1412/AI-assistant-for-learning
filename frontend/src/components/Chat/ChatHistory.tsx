@@ -1,38 +1,40 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { MessageCircle, X, Loader2 } from 'lucide-react';
 import { chatService, type ChatSession, type Message } from '../../services/chat';
+import MarkdownRenderer from '../MarkdownRenderer';
 
-const ChatHistory: React.FC = () => {
-  // State danh sách session
+interface ChatHistoryProps {
+  studentId?: string | number;
+}
+
+const ChatHistory: React.FC<ChatHistoryProps> = ({ studentId }) => {
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [selectedChat, setSelectedChat] = useState<ChatSession | null>(null);
-  
-  // State tin nhắn chi tiết
   const [messages, setMessages] = useState<Message[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [hasMore, setHasMore] = useState(true);
   
-  // Ref để xử lý Infinite Scroll
   const scrollRef = useRef<HTMLDivElement>(null);
   const topObserverRef = useRef<HTMLDivElement>(null);
 
-  /* =======================
-     1. Lấy danh sách Session
-  ======================= */
   const fetchSessions = async () => {
     try {
-      const res = await chatService.getMySessions(1, 20);
+      let res;
+      if (studentId) {
+        res = await chatService.getSessionsByStudent(Number(studentId), 1, 20);
+      } else {
+        res = await chatService.getMySessions(1, 20);
+      }
       setSessions(res.data);
     } catch (error) {
       console.error("Lỗi fetch sessions:", error);
-      // Giữ mock data nếu lỗi API (theo yêu cầu không xóa mock)
       setSessions(mockSessions);
     }
   };
 
   useEffect(() => {
     fetchSessions();
-  }, []);
+  }, [studentId]);
 
   const handleSelectChat = async (session: ChatSession) => {
     setSelectedChat(session);
@@ -42,12 +44,10 @@ const ChatHistory: React.FC = () => {
     
     try {
       const res = await chatService.getChatHistory(session.id);
-      // API trả về DESC (mới -> cũ), ta reverse lại để hiển thị xuôi
       setMessages(res.data.reverse());
       setHasMore(res.has_more);
     } catch (error) {
       console.error("Lỗi fetch messages:", error);
-      // Fallback tới dữ liệu tin nhắn mock nếu có
       const foundMock = mockSessions.find(s => s.id === session.id);
       if (foundMock) setMessages(foundMock.messages as any);
     } finally {
@@ -57,22 +57,17 @@ const ChatHistory: React.FC = () => {
 
   const loadMoreMessages = useCallback(async () => {
     if (!selectedChat || !hasMore || loadingHistory) return;
-
-    const oldestMessageId = messages[0]?.id; // ID tin nhắn trên cùng hiện tại
+    const oldestMessageId = messages[0]?.id;
     if (!oldestMessageId) return;
 
     setLoadingHistory(true);
-    // Lưu lại chiều cao trước khi load
     const previousScrollHeight = scrollRef.current?.scrollHeight || 0;
 
     try {
       const res = await chatService.getChatHistory(selectedChat.id, oldestMessageId);
       if (res.data.length > 0) {
-        // Nối tin nhắn cũ vào đầu mảng (vẫn phải reverse vì API trả về DESC)
         setMessages(prev => [...res.data.reverse(), ...prev]);
         setHasMore(res.has_more);
-
-        // Sau khi DOM update, điều chỉnh scroll để không bị nhảy
         setTimeout(() => {
           if (scrollRef.current) {
             scrollRef.current.scrollTop = scrollRef.current.scrollHeight - previousScrollHeight;
@@ -88,7 +83,6 @@ const ChatHistory: React.FC = () => {
     }
   }, [selectedChat, hasMore, loadingHistory, messages]);
 
-  // Observer để phát hiện khi người dùng cuộn tới đỉnh Modal
   useEffect(() => {
     const observer = new IntersectionObserver(
       entries => {
@@ -98,7 +92,6 @@ const ChatHistory: React.FC = () => {
       },
       { threshold: 0.5 }
     );
-
     if (topObserverRef.current) observer.observe(topObserverRef.current);
     return () => observer.disconnect();
   }, [loadMoreMessages, hasMore]);
@@ -106,9 +99,11 @@ const ChatHistory: React.FC = () => {
   return (
     <div className="bg-white p-6 rounded-xl border border-gray-100 h-full">
       <h3 className="font-bold mb-4 flex items-center gap-2">
-        <MessageCircle size={18} className="text-indigo-600"/> Lịch sử hội thoại
+        <MessageCircle size={18} className="text-indigo-600"/> 
+        {studentId ? "Lịch sử học tập" : "Lịch sử hội thoại"}
       </h3>
       
+      {/* Danh sách Sessions */}
       <div className="space-y-3 overflow-y-auto max-h-[400px] pr-2 custom-scrollbar">
         {sessions.map(chat => (
           <div 
@@ -135,7 +130,6 @@ const ChatHistory: React.FC = () => {
       {selectedChat && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-2xl max-w-2xl w-full shadow-2xl flex flex-col max-h-[85vh]">
-            {/* Header Modal */}
             <div className="p-4 border-b flex justify-between items-center bg-gray-50 rounded-t-2xl">
               <div>
                 <h4 className="font-bold text-gray-800">{selectedChat.title}</h4>
@@ -146,12 +140,10 @@ const ChatHistory: React.FC = () => {
               </button>
             </div>
 
-            {/* Nội dung tin nhắn */}
             <div 
               ref={scrollRef}
               className="flex-1 overflow-y-auto p-6 space-y-4 bg-gray-50/50 flex flex-col"
             >
-              {/* Observer Trigger Point */}
               <div ref={topObserverRef} className="h-4 flex justify-center">
                 {loadingHistory && <Loader2 className="animate-spin text-indigo-500" size={20} />}
               </div>
@@ -161,21 +153,23 @@ const ChatHistory: React.FC = () => {
                   key={msg.id || idx} 
                   className={`flex ${msg.sender_role === 'user' ? 'justify-end' : 'justify-start'}`}
                 >
-                  <div className={`max-w-[80%] p-3 rounded-2xl text-sm shadow-sm ${
+                  <div className={`max-w-[85%] p-4 rounded-2xl text-sm shadow-sm ${
                     msg.sender_role === 'user' 
                       ? 'bg-indigo-600 text-white rounded-tr-none' 
                       : 'bg-white text-gray-800 border border-gray-100 rounded-tl-none'
                   }`}>
-                    <div className="text-[10px] uppercase font-bold mb-1 opacity-70">
+                    <div className={`text-[10px] uppercase font-bold mb-2 opacity-70 ${msg.sender_role === 'user' ? 'text-right' : 'text-left'}`}>
                       {msg.sender_role === 'user' ? 'Học sinh' : 'EduAI'}
                     </div>
-                    {msg.content}
+                    
+                    {/* 2. Sử dụng MarkdownRenderer tại đây */}
+                    <MarkdownRenderer content={msg.content} />
+                    
                   </div>
                 </div>
               ))}
             </div>
 
-            {/* Footer Modal */}
             <div className="p-4 border-t text-center bg-white rounded-b-2xl">
               <button 
                 onClick={() => setSelectedChat(null)}
@@ -191,15 +185,14 @@ const ChatHistory: React.FC = () => {
   );
 };
 
-// Mock data dự phòng (Không xóa theo yêu cầu)
 const mockSessions: any[] = [
   {
     id: 1,
     title: 'Giải bài tập Đạo hàm & Tích phân',
     created_at: '2026-03-21T14:30:00Z',
     messages: [
-      { sender_role: 'user', content: 'Chào EduAI, giúp mình tính đạo hàm y = x^3 - 3x + 2.' },
-      { sender_role: 'assistant', content: 'Chào bạn! Đạo hàm là y\' = 3x^2 - 3.' },
+      { sender_role: 'user', content: 'Chào EduAI, giúp mình tính đạo hàm $y = x^3 - 3x + 2$.' },
+      { sender_role: 'assistant', content: 'Chào bạn! Đạo hàm là: \n\n $$y\' = 3x^2 - 3$$' },
     ]
   }
 ];

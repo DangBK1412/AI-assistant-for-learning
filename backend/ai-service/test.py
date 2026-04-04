@@ -6,7 +6,7 @@ import numpy as np
 
 # Cấu hình giống hệt file worker của bạn
 MODEL_PATH = r"C:\AI_Models\vietnamese-sbert"
-password = urllib.parse.quote("StrongestAdminPass!@#")
+password = urllib.parse.quote("StrongestAdminPass123")
 DB_URL = f"postgresql://admin_pro123:{password}@localhost:6543/math_assistant"
 
 def test_query(question):
@@ -40,4 +40,4 @@ def test_query(question):
                 print(f"\n[{i+1}] (Độ khớp: {score:.4f}):\n{content[:200]}...")
 
 if __name__ == "__main__":
-    test_query("Tập hợp là gì ?")
+    test_query("Số tự nhiên là gì ?")

@@ -1,84 +1,41 @@
-# Git
-.git
-.gitignore
-
-# Docker
-Dockerfile
-docker-compose*
-.dockerignore
-
-# Python bytecode & Cache
-__pycache__/
-*.py[cod]
-*$py.class
-.pytest_cache/
-.coverage
-htmlcov/
-*.pyc
-
-# Virtual Environments - CỰC KỲ QUAN TRỌNG
-# Để Docker tự cài dependencies qua requirements.txt hoặc pyproject.toml
-venv/
-.venv/
-env/
-ENV/
-
-# Secrets & Config
-.env
-.env.*
-*.log
-
-# Databases (SQLite)
-*.db
-*.sqlite3
-
-# IDEs
-.idea/
-.vscode/
-*.swp
-
-# OS metadata
-.DS_Store
-Thumbs.db
-
-# AI Models & HuggingFace
-.cache/
-hub/
-transformers_cache/
-
-# === BỔ SUNG THÊM ===
-
-# 1. Dữ liệu cực nặng (Đã được mount qua Volume)
-# Không cho phép copy các folder này vào image
+# === Tầng 1: Cực nặng & Dữ liệu (Dùng Volume thay thế) ===
 uploads/
 AI_Models/
 hf_cache/
 data/
+node_modules/
 
-# 2. Python build & Dist
-# Tránh các file phát sinh khi cài đặt thư viện thủ công
-build/
-dist/
-*.egg-info/
-.installed.cfg
-pip-wheel-metadata/
-
-# 3. Project Metadata & Documentation
-README.md
-LICENSE
+# === Tầng 2: Git & IDE (Rác phát triển) ===
 .git
 .gitignore
-docs/
-
-# 4. Docker (Bản thân các file cấu hình không cần trong Image)
-Dockerfile
-docker-compose.yml
-docker-compose.override.yml
-.dockerignore
-
-# 5. OS & IDE rác
-.DS_Store
 .idea/
 .vscode/
 *.swp
 *.bak
+.DS_Store
+Thumbs.db
+
+# === Tầng 3: Python & Build (Quan trọng để tránh xung đột) ===
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.venv/
+env/
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.coverage
+
+# === Tầng 4: Config & Secrets (Bảo mật) ===
+.env
+.env.*
+*.log
+*.db
+*.sqlite3
+
+# === Tầng 5: Docker Metadata ===
+Dockerfile
+.dockerignore
+docker-compose*

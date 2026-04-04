@@ -121,9 +121,9 @@ func registerChatRoutes(routeGroup *gin.RouterGroup, svc chat.ChatService) {
 		// chatGroup.POST("/solve", handler.SolveMock)
 	}
 
-	admin := chatGroup.Group("/admin").Use(RoleMiddleware("admin", "teacher"))
+	admin := chatGroup.Use(RoleMiddleware("admin", "teacher"))
 	{
-		// Path: /chat-sessions/admin/students/123/sessions
+		// Path: /chat-sessions/students/123/sessions
 		admin.GET("/students/:student_id/sessions", handler.GetSessionsHandler)
 	}
 }
@@ -134,6 +134,7 @@ func registerAcademicRoutes(routeGroup *gin.RouterGroup, service academic.Academ
 
 	academic.GET("/semesters/active-semester", handler.GetCurrentSemester)
 	academic.GET("/students/:id", handler.GetStudentGradeByStudentID)
+	academic.GET("/students/:id/info", handler.GetStudentAcademicInfo)
 
 	academic_protected := academic.Group("/")
 	academic_protected.Use(

@@ -26,6 +26,7 @@ services:
       - math-network
     environment:
       - OLLAMA_KEEP_ALIVE=-1 # reduce timeout for model loading, set -1 to disable timeout
+    entrypoint: /bin/sh -c "/bin/ollama serve"
     profiles: ["services"]
     healthcheck:
       test: ["CMD", "ollama", "list"]
@@ -33,7 +34,7 @@ services:
       timeout: 10s
       retries: 5
       start_period: 5s
-    # if you have GPU NVIDIA, remove comment (delete #) below:
+    # if you have GPU NVIDIA (comment out if you want to test CPU mode), remove comment (delete #) below:
     deploy:
       resources:
         reservations:
@@ -123,8 +124,8 @@ services:
       - SENTENCE_TRANSFORMERS_HOME=/app/AI_Models
       - PYTHONPATH=/app
       - CELERY_BROKER_URL=redis://redis:6379/0
-      - VECTOR_DB_URL=postgresql://${DB_USER}:${DB_PASSWORD}@postgres:5432/${DB_NAME} # same as backend postgres
-      - FORCE_CPU=false # Đổi thành true nếu muốn test CPU mode
+      - VECTOR_DB_URL=postgresql://${DB_USER}:${DB_PASSWORD}@postgres:5432/${DB_NAME}
+      - FORCE_CPU=false # set to true to force using CPU mode (for testing without GPU)
     depends_on:
       redis:
         condition: service_healthy
@@ -132,7 +133,7 @@ services:
         condition: service_healthy
       ollama:
         condition: service_healthy
-    # if you have GPU NVIDIA, remove comment (delete #) below:
+    # if you have GPU NVIDIA (comment out if you want to test CPU mode), remove comment (delete #) below:
     deploy:
       resources:
         reservations:

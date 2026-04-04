@@ -182,3 +182,35 @@ func (h *Handler) GetCurrentSemester(c *gin.Context) {
 
 	c.JSON(http.StatusOK, semester)
 }
+
+// GET /academic/students/:id/info
+func (h *Handler) GetStudentAcademicInfo(c *gin.Context) {
+	// 1. Lấy StudentID từ Param
+	studentIDStr := c.Param("id")
+	studentID, err := strconv.ParseUint(studentIDStr, 10, 32)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "ID học sinh không hợp lệ"})
+		return
+	}
+
+	// 2. Gọi Service để lấy ClassID
+	classID, err := h.svc.GetClassIDByStudentID(uint(studentID))
+	if err != nil {
+		// Nếu không tìm thấy lớp, có thể trả về lỗi hoặc class_id = 0
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		return
+	}
+
+	// 3. Gọi Service để lấy GradeLevel (Tận dụng hàm cũ của bạn)
+	gradeLevel, err := h.svc.GetStudentGradeByStudentID(uint(studentID))
+	if err != nil {
+		gradeLevel = 0 // Hoặc xử lý lỗi tùy bạn
+	}
+
+	// 4. Trả về kết quả
+	c.JSON(http.StatusOK, gin.H{
+		"student_id":  studentID,
+		"class_id":    classID,
+		"grade_level": gradeLevel,
+	})
+}

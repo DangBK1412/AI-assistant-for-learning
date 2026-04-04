@@ -22,6 +22,7 @@ type AcademicService interface {
 	GetTeacherClasses(teacherID uint, page, pageSize int, semesterID uint) ([]ClassResponse, int64, error)
 	GetStudentsByClass(classID uint, page, pageSize int) ([]StudentListResponse, int64, error)
 	GetCurrentSemester() (*SemesterResponse, error)
+	GetClassIDByStudentID(studentID uint) (uint, error)
 }
 
 type Service struct {
@@ -148,4 +149,17 @@ func (s *Service) GetCurrentSemester() (*SemesterResponse, error) {
 	resp := ToSemesterResponse(*semester)
 
 	return &resp, nil
+}
+
+func (s *Service) GetClassIDByStudentID(studentID uint) (uint, error) {
+    classID, err := s.repo.GetClassIDByStudentID(studentID)
+    if err != nil {
+        return 0, fmt.Errorf("lỗi khi lấy ID lớp học của học sinh: %w", err)
+    }
+    
+    if classID == 0 {
+        return 0, errors.New("học sinh chưa được phân vào lớp nào trong học kỳ hiện tại")
+    }
+
+    return classID, nil
 }

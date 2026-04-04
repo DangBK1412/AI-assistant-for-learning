@@ -131,10 +131,34 @@ func (s *Service) ProcessMessageStream(sessionID, studentID, classID uint, conte
 			return fmt.Errorf("handle user message failed: %w", err)
 		}
 
-		// 3. Chuẩn bị Request gọi Python AI Service
+		const windowSize = 10
+		history, err := txRepo.(*Repository).GetLastMessages(sessionID, windowSize)
+		if err != nil {
+			log.Printf("Lỗi lấy context: %v", err)
+			// Nếu lỗi lấy history, ta vẫn tiếp tục với tin nhắn hiện tại
+		}
+
+		aiMessages := []map[string]string{
+			{
+				"role":    "system",
+				"content": "Bạn là trợ lý học tập EduAI. Hãy giải bài tập toán một cách chi tiết, sử dụng LaTeX cho các công thức. Dựa vào lịch sử trò chuyện để trả lời mạch lạc.",
+			},
+		}
+
+		// Add history into messages
+		for _, m := range history {
+			role := m.SenderRole
+			// Đảm bảo role khớp với định dạng AI (user/assistant)
+			aiMessages = append(aiMessages, map[string]string{
+				"role":    role,
+				"content": m.Content,
+			})
+		}
+
+		// Request to call AI Service
 		reqBody := map[string]interface{}{
 			"model":       "qwen2.5:3b",
-			"messages":    []map[string]string{{"role": "user", "content": content}},
+			"messages":    aiMessages,
 			"stream":      true,
 			"temperature": 0.7,
 		}

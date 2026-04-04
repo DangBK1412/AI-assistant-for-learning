@@ -2,7 +2,7 @@
 import React, { useState, useMemo } from 'react'; 
 import { 
   Ban, 
-  CheckCircle, 
+  // CheckCircle, 
   Mail, 
   RotateCcw, 
   Search, 
@@ -77,7 +77,7 @@ const UserManagement: React.FC<UserManagementProps> = ({ type, data, onAction })
             <tr className="bg-gray-50/50 text-gray-500 text-[11px] font-black uppercase tracking-widest">
               <th className="px-6 py-4">Người dùng</th>
               <th className="px-6 py-4">Username</th>
-              <th className="px-6 py-4 text-center">Trạng thái</th>
+              {/* <th className="px-6 py-4 text-center">Trạng thái</th> */}
               <th className="px-6 py-4 text-center">Thao tác</th>
             </tr>
           </thead>
@@ -105,7 +105,7 @@ const UserManagement: React.FC<UserManagementProps> = ({ type, data, onAction })
                 <td className="px-6 py-4 text-sm font-medium text-gray-500">
                   <span className="bg-gray-100 px-2 py-1 rounded-md text-[12px]">{user.username}</span>
                 </td>
-                <td className="px-6 py-4 text-center">
+                {/* <td className="px-6 py-4 text-center">
                   <div className="flex justify-center">
                     {user.is_active ? (
                       <span className="flex items-center gap-1 text-green-600 text-[11px] font-black bg-green-50 px-2.5 py-1 rounded-full border border-green-100">
@@ -117,7 +117,7 @@ const UserManagement: React.FC<UserManagementProps> = ({ type, data, onAction })
                       </span>
                     )}
                   </div>
-                </td>
+                </td> */}
                 <td className="px-6 py-4">
                   <div className="flex items-center justify-center gap-1">
                     <button

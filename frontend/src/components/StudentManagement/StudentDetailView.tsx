@@ -13,16 +13,16 @@ interface StudentDetailViewProps {
 /**
  * Hàm Helper lấy chữ cái viết tắt của tên học sinh.
  * Lấy 2 chữ cái đầu tiên của từ cuối cùng trong tên đầy đủ.
- * Ví dụ: "Nguyễn Văn An" -> "AN" -> lấy "A"
+ * Ex: "Nguyễn Văn An" -> "AN" -> lấy "A"
  */
 const getInitials = (name: string): string => {
   if (!name || name.trim() === "") return "?";
   
   const parts = name.trim().split(" ");
-  const lastName = parts[parts.length - 1]; // Lấy từ cuối cùng (ví dụ: An)
+  const lastName = parts[parts.length - 1]; // get last word as last name
 
   if (lastName.length >= 1) {
-    // Trả về chữ cái đầu của tên và viết hoa
+    // return 2 characters of last name, if available
     return lastName.charAt(0).toUpperCase(); 
   }
   
@@ -56,7 +56,7 @@ const StudentDetailView: React.FC<StudentDetailViewProps> = ({ studentId, full_n
                 <span>Lớp: {className}</span>
             </div>
           </div>
-          <ChatHistory />
+          <ChatHistory studentId={studentId} />
         </div>
 
         {/* Cột phải: Biểu đồ & AI Insight */}

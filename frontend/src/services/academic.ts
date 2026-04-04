@@ -11,6 +11,12 @@ export interface Semester {
   created_at?: string;
 }
 
+export interface StudentAcademicInfo {
+  student_id: number;
+  class_id: number;
+  grade_level: number;
+}
+
 export interface CreateSemesterRequest {
   academic_year: string;
   term: number;
@@ -68,6 +74,11 @@ export const academicService = {
       `/academic/classrooms/${classId}/students`,
       { params: { page, pageSize } }
     );
+    return response.data;
+  },
+
+  getStudentAcademicInfo: async (studentId: number | string): Promise<StudentAcademicInfo> => {
+    const response = await api.get<StudentAcademicInfo>(`/academic/students/${studentId}/info`);
     return response.data;
   },
 

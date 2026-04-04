@@ -8,11 +8,14 @@ import {
 import { type ChatSession, type Message } from '../components/Chat/ChatType';
 import ChatBubble from '../components/Chat/ChatBubble';
 import { chatService, type ChatResponse } from '../services/chat';
+import { useAuth } from '../context/AuthContext';
+import { academicService } from '../services/academic';
 
 const ChatInterface: React.FC = () => {
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [zoomUrl, setZoomUrl] = useState<string | null>(null);
+  const { user } = useAuth();
 
   // Sử dụng đúng Interface ChatSession
   const [sessions, setSessions] = useState<ChatSession[]>([]);
@@ -78,7 +81,14 @@ const ChatInterface: React.FC = () => {
 
   const createNewChat = async () => {
     try {
-      const newSess = await chatService.createSession();
+      let classIdToPass: number | undefined = undefined;
+
+      if (user && user.role === 'student') {
+        const academicInfo = await academicService.getStudentAcademicInfo(user.id);
+        classIdToPass = academicInfo.class_id;
+      }
+
+      const newSess = await chatService.createSession(classIdToPass);
       const formattedSess: ChatSession = {
         id: newSess.id.toString(),
         title: newSess.title || 'Hội thoại mới',

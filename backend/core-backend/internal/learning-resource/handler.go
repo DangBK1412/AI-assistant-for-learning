@@ -23,66 +23,66 @@ func NewHandler(service ResourceService) *Handler {
 
 // POST /learning-resources/files/uploads
 func (h *Handler) Upload(c *gin.Context) {
-
+	// 1. Lấy thông tin từ Middleware
 	userID := c.GetUint("userID")
 	if userID == 0 {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
 		return
 	}
 
-	val, exists := c.Get("role")
-	if !exists {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Key 'role' does not exist in context"})
+	roleVal, exists := c.Get("role")
+	role, ok := roleVal.(string)
+	if !exists || !ok {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Invalid user role"})
 		return
 	}
 
-	role, ok := val.(string)
-	if !ok {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": fmt.Sprintf("Key 'role' exists but is type %T, not string", val),
-		})
+	// 2. Lấy các text fields TRƯỚC khi lấy File (Quy tắc an toàn cho multipart)
+	title := c.PostForm("title")
+	if title == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Title is required"})
 		return
 	}
 
-	file, header, err := c.Request.FormFile("file")
-
+	// Xử lý GradeLevel (Chuyển sang uint)
+	gradeRaw := c.DefaultPostForm("grade_level", "0")
+	gradeVal, err := strconv.ParseUint(gradeRaw, 10, 32)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid file"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid grade level format"})
 		return
 	}
+	grade := uint(gradeVal)
 
-	defer file.Close()
-
-	// get info from middle and Form
-	// default is 0 mean no class
+	// Xử lý ClassID (Optional)
 	var classIDPtr *uint
 	classIDStr := c.PostForm("class_id")
-
 	if classIDStr != "" && classIDStr != "0" {
-		val, err := strconv.ParseUint(classIDStr, 10, 32)
-		if err == nil {
+		if val, err := strconv.ParseUint(classIDStr, 10, 32); err == nil {
 			uVal := uint(val)
 			classIDPtr = &uVal
 		}
 	}
-	//default is 0 mean no grade
-	grade, err := strconv.Atoi(c.DefaultPostForm("grade_level", "0"))
-	title := c.PostForm("title")
-	if title == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "No title!"})
+
+	// 3. Lấy File SAU CÙNG
+	file, header, err := c.Request.FormFile("file")
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "File is required or invalid"})
 		return
 	}
+	defer file.Close()
 
+	// 4. Đóng gói vào DTO
 	dto := UploadDocument{
 		File:       file,
 		FileHeader: header,
 		UserID:     userID,
 		Role:       role,
-		Title:      c.PostForm("title"),
+		Title:      title,
 		GradeLevel: grade,
 		ClassID:    classIDPtr,
 	}
 
+	// 5. Gọi Service
 	docID, err := h.service.Upload(dto, role)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -90,7 +90,7 @@ func (h *Handler) Upload(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"message":     "File uploaded and processing started",
+		"message":     "File uploaded successfully",
 		"document_id": docID,
 		"status":      "pending",
 	})

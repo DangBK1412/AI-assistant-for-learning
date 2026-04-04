@@ -231,12 +231,8 @@ func (h *Handler) GetChatHistoryHandler(c *gin.Context) {
 		return
 	}
 
-	// Lưu ý: Repository trả về mảng DESC (mới -> cũ) để dễ query ID < lastID
-	// Nếu Frontend muốn hiển thị từ trên xuống dưới, bạn có thể đảo ngược mảng ở đây
-	// hoặc để Frontend tự xử lý bằng flex-direction: column-reverse
-
 	c.JSON(http.StatusOK, gin.H{
 		"data":     messages,
-		"has_more": len(messages) == pageSize, // Nếu trả về đủ pageSize thì khả năng vẫn còn tin nhắn cũ
+		"has_more": len(messages) == pageSize,
 	})
 }

@@ -37,31 +37,33 @@ func NewService(storage storage.Storage, repository ResourceRepository, celery *
 	return &Service{storage: storage, repo: repository, celeryClient: celery}
 }
 
-func (s *Service) Upload(dto UploadDocument, creatorRole string) (uint, error) { // Sửa kiểu trả về thành (uint, error)
+func (s *Service) Upload(dto UploadDocument, creatorRole string) (uint, error) {
+	// 1. Kiểm tra quyền cơ bản
 	if creatorRole != "admin" && creatorRole != "teacher" {
 		return 0, errors.New("permission denied")
 	}
 
-	// 50 << 20 tương đương với 50 * 1024 * 1024 bytes (50MB)
+	// 2. Kiểm tra các Dependency (Phòng tránh Nil Pointer)
+	if s.storage == nil {
+		return 0, errors.New("internal error: storage service not initialized")
+	}
+	if s.repo == nil {
+		return 0, errors.New("internal error: repository not initialized")
+	}
+
+	// 3. Kiểm tra dung lượng (Tối đa 50MB)
 	if dto.FileHeader.Size > 50<<20 {
 		return 0, errors.New("file too large (max 50MB)")
 	}
 
-	// --- Read buffer để detect MIME ---
+	// 4. Đọc 512 bytes đầu để nhận diện loại file (MIME)
 	buffer := make([]byte, 512)
 	n, err := dto.File.Read(buffer)
 	if err != nil && err != io.EOF {
-		return 0, err
+		return 0, fmt.Errorf("failed to read file: %v", err)
 	}
 	mimeType := http.DetectContentType(buffer[:n])
 
-	// --- Rebuild lại reader ---
-	fileReader := io.NopCloser(io.MultiReader(
-		bytes.NewReader(buffer[:n]),
-		dto.File,
-	))
-
-	// --- Whitelist MIME ---
 	allowedMime := map[string]bool{
 		"application/pdf":    true,
 		"application/msword": true,
@@ -69,73 +71,48 @@ func (s *Service) Upload(dto UploadDocument, creatorRole string) (uint, error) {
 	}
 
 	if !allowedMime[mimeType] {
-		return 0, errors.New("Accept only PDF, DOC, DOCX")
+		return 0, errors.New("invalid file type. Only PDF, DOC, DOCX are accepted")
 	}
 
-	// --- physical save ---
+	// Rebuild lại reader để lưu file vật lý (vì đã đọc mất 512 bytes đầu)
+	fileReader := io.NopCloser(io.MultiReader(
+		bytes.NewReader(buffer[:n]),
+		dto.File,
+	))
+
 	path, err := s.storage.Save(fileReader, dto.FileHeader.Filename)
 	if err != nil {
-		return 0, fmt.Errorf("error save to storage: %v", err)
+		return 0, fmt.Errorf("failed to save file to storage: %v", err)
 	}
 
-	var createdDocID uint
-
-	// --- 2. Save DB in Transaction ---
-	err = s.repo.WithTransaction(func(txRepo ResourceRepository) error {
-		doc := models.Document{
-			FileName:         dto.FileHeader.Filename,
-			FilePath:         path,
-			FileSize:         dto.FileHeader.Size,
-			MimeType:         mimeType,
-			UploadedBy:       dto.UserID,
-			ProcessingStatus: "pending",
-		}
-
-		if err := txRepo.CreateDocument(&doc); err != nil {
-			return err
-		}
-		createdDocID = doc.ID // Assign id after transaction
-
-		// Phân loại tài liệu
-		switch dto.Role {
-		case "admin":
-			kb := &models.KnowledgeBase{
-				Title:      dto.Title,
-				GradeLevel: dto.GradeLevel,
-				DocumentID: doc.ID,
-				AdminID:    dto.UserID,
-			}
-			return txRepo.CreateKnowledgeBase(kb)
-		case "teacher":
-			tr := &models.TeacherResource{
-				TeacherID:  dto.UserID,
-				ClassID:    *dto.ClassID,
-				Title:      dto.Title,
-				DocumentID: doc.ID,
-				IsActive:   true,
-			}
-			return txRepo.CreateTeacherResource(tr)
-		}
-		return errors.New("unknown role")
-	})
-
-	if err != nil {
-		return 0, err
+	doc := models.Document{
+		FileName:         dto.FileHeader.Filename,
+		FilePath:         path,
+		FileSize:         dto.FileHeader.Size,
+		Title:            dto.Title,
+		MimeType:         mimeType,
+		UploadedBy:       dto.UserID,
+		GradeLevel:       dto.GradeLevel,
+		ClassID:          dto.ClassID,
+		ProcessingStatus: "pending",
 	}
 
-	// --- Kích hoạt AI Worker (Chỉ chạy khi Transaction thành công) ---
-	// Chỉ xử lý nếu là PDF (do worker Python hiện tại đang dùng fitz cho PDF)
-	if mimeType == "application/pdf" {
-		go func() {
-			// "tasks.process_pdf" same in python worker
-			_, err := s.celeryClient.Delay("tasks.process_pdf", createdDocID, path)
+	if err := s.repo.CreateDocument(&doc); err != nil {
+		_ = os.Remove(path) // cleanup file if DB record creation fails
+		return 0, fmt.Errorf("failed to create document record: %v", err)
+	}
+
+	if mimeType == "application/pdf" && s.celeryClient != nil {
+		go func(docID uint, filePath string) {
+			// Gọi task Python: tasks.process_pdf
+			_, err := s.celeryClient.Delay("tasks.process_pdf", docID, filePath)
 			if err != nil {
-				log.Printf("[Celery] Failed to send task for doc %d: %v", createdDocID, err)
+				log.Printf("[Celery-Error] Failed to send task for doc %d: %v", docID, err)
 			}
-		}()
+		}(doc.ID, path)
 	}
 
-	return createdDocID, nil
+	return doc.ID, nil
 }
 
 func (s *Service) Read(documentID uint) (io.ReadCloser, *models.Document, error) {

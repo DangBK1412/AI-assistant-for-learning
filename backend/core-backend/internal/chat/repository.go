@@ -15,6 +15,7 @@ type ChatRepository interface {
 	GetUserSessions(studentID uint, page, pageSize int) ([]models.ChatSession, int64, error)
 	GetMessagesBySession(sessionID uint, lastMessageID uint, pageSize int) ([]models.Message, error)
 	WithTransaction(fn func(txRepo ChatRepository) error) error
+	GetLastMessages(sessionID uint, limit int) ([]models.Message, error)
 }
 
 type Repository struct {
@@ -119,4 +120,24 @@ func (r *Repository) WithTransaction(fn func(txRepo ChatRepository) error) error
 	return r.db.Transaction(func(tx *gorm.DB) error {
 		return fn(NewRepository(tx)) // NewRepository returns *Repository which implements the interface
 	})
+}
+
+func (r *Repository) GetLastMessages(sessionID uint, limit int) ([]models.Message, error) {
+	var messages []models.Message
+	// Lấy N tin nhắn mới nhất, sắp xếp ID giảm dần
+	err := r.db.Where("session_id = ?", sessionID).
+		Order("id DESC").
+		Limit(limit).
+		Find(&messages).Error
+
+	if err != nil {
+		return nil, err
+	}
+
+	// Đảo ngược lại mảng để đúng thứ tự thời gian (cũ -> mới) cho AI dễ đọc
+	for i, j := 0, len(messages)-1; i < j; i, j = i+1, j-1 {
+		messages[i], messages[j] = messages[j], messages[i]
+	}
+
+	return messages, nil
 }

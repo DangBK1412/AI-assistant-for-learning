@@ -12,7 +12,6 @@ export interface ResourceFilter {
     page: number;
     page_size: number;
     grade_level?: number;
-    subject?: string;
 }
 
 export interface PagingResponse<T> {

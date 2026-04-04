@@ -1,6 +1,8 @@
 package learningresource
 
 import (
+	"errors"
+
 	"github.com/DangBK1412/backend/core-backend/internal/models"
 	"github.com/DangBK1412/backend/core-backend/internal/shared/repository"
 	"gorm.io/gorm"
@@ -8,11 +10,9 @@ import (
 
 type ResourceRepository interface {
 	CreateDocument(document *models.Document) error
-	CreateKnowledgeBase(Knowledge *models.KnowledgeBase) error
-	CreateTeacherResource(TeacherResource *models.TeacherResource) error
 	GetByID(documentID uint) (*models.Document, error)
 	Delete(documentID uint) error
-	GetFiles(filter ResourceFilterDTO) ([]models.KnowledgeBase, int64, error)
+	GetFiles(filter ResourceFilterDTO) ([]models.Document, int64, error)
 	WithTransaction(fn func(txRepo ResourceRepository) error) error
 	NewWithDB(tx *gorm.DB) ResourceRepository
 
@@ -20,10 +20,10 @@ type ResourceRepository interface {
 }
 
 type Repository struct {
-	db               *gorm.DB
-	Documents        *repository.BaseRepository[models.Document]
-	KnowledgeBases   *repository.BaseRepository[models.KnowledgeBase]
-	TeacherResources *repository.BaseRepository[models.TeacherResource]
+	db        *gorm.DB
+	Documents *repository.BaseRepository[models.Document]
+	// KnowledgeBases   *repository.BaseRepository[models.KnowledgeBase]
+	// TeacherResources *repository.BaseRepository[models.TeacherResource]
 }
 
 func NewRepository(db *gorm.DB) *Repository {
@@ -32,23 +32,15 @@ func NewRepository(db *gorm.DB) *Repository {
 	}
 
 	return &Repository{
-		db:               db,
-		Documents:        repository.NewBaseRepository[models.Document](db),
-		KnowledgeBases:   repository.NewBaseRepository[models.KnowledgeBase](db),
-		TeacherResources: repository.NewBaseRepository[models.TeacherResource](db),
+		db:        db,
+		Documents: repository.NewBaseRepository[models.Document](db),
+		// KnowledgeBases:   repository.NewBaseRepository[models.KnowledgeBase](db),
+		// TeacherResources: repository.NewBaseRepository[models.TeacherResource](db),
 	}
 }
 
 func (r *Repository) CreateDocument(document *models.Document) error {
 	return r.Documents.Create(document)
-}
-
-func (r *Repository) CreateKnowledgeBase(Knowledge *models.KnowledgeBase) error {
-	return r.KnowledgeBases.Create(Knowledge)
-}
-
-func (r *Repository) CreateTeacherResource(TeacherResource *models.TeacherResource) error {
-	return r.TeacherResources.Create(TeacherResource)
 }
 
 func (r *Repository) GetByID(documentID uint) (*models.Document, error) {
@@ -61,10 +53,8 @@ func (r *Repository) Delete(documentID uint) error {
 
 func (r *Repository) NewWithDB(tx *gorm.DB) ResourceRepository {
 	return &Repository{
-		Documents:        r.Documents.NewWithDB(tx),
-		KnowledgeBases:   r.KnowledgeBases.NewWithDB(tx),
-		TeacherResources: r.TeacherResources.NewWithDB(tx),
-		db:               tx,
+		Documents: r.Documents.NewWithDB(tx),
+		db:        tx,
 	}
 }
 
@@ -74,7 +64,7 @@ func (r *Repository) WithTransaction(fn func(txRepo ResourceRepository) error) e
 	})
 }
 
-func (r *Repository) GetFiles(filter ResourceFilterDTO) ([]models.KnowledgeBase, int64, error) {
+func (r *Repository) GetFiles(filter ResourceFilterDTO) ([]models.Document, int64, error) {
 	// 1. Định nghĩa các filters
 	filterByGrade := func(db *gorm.DB) *gorm.DB {
 		if filter.GradeID > 0 {
@@ -83,29 +73,20 @@ func (r *Repository) GetFiles(filter ResourceFilterDTO) ([]models.KnowledgeBase,
 		return db
 	}
 
-	filterBySubject := func(db *gorm.DB) *gorm.DB {
-		if filter.Subject != "" {
-			return db.Where("subject_category = ?", filter.Subject)
-		}
-		return db
-	}
-
-	preloadDocument := func(db *gorm.DB) *gorm.DB {
-		return db.Preload("Document")
-	}
-
 	// 2. Gọi GetWithScopes (truyền page và pageSize riêng biệt)
-	return r.KnowledgeBases.GetWithScopes(
+	return r.Documents.GetWithScopes(
 		filter.Page,
 		filter.PageSize,
 		filterByGrade,
-		filterBySubject,
-		preloadDocument,
 	)
 }
 
 func (r *Repository) GetDocumentStatus(id uint) (string, error) {
+	if r.db == nil {
+		return "", errors.New("database connection is nil")
+	}
 	var doc models.Document
-	err := r.db.Select("processing_status").First(&doc, id).Error
+	// Chỉ lấy cột cần thiết để tối ưu hiệu suất
+	err := r.db.Model(&models.Document{}).Select("processing_status").Where("id = ?", id).First(&doc).Error
 	return doc.ProcessingStatus, err
 }
