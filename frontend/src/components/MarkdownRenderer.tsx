@@ -14,20 +14,17 @@ const MarkdownRenderer: React.FC<Props> = ({ content }) => {
   if (!text) return '';
   
   return text
-    // 1. Ép các dấu $ bị AI xuống dòng quay trở lại cùng 1 dòng với nội dung
+    // 1. Chỉ gộp dòng nếu dấu $ nằm trơ trọi giữa 2 dòng
     .replace(/\n\s*\$\s*\n/g, ' $ ') 
-    .replace(/\$\s*\n/g, '$ ')
-    .replace(/\n\s*\$/g, ' $')
     
-    // 2. Chuyển đổi các ký hiệu toán học thay thế về chuẩn $
-    .replace(/\\\(/g, '$')
-    .replace(/\\\)/g, '$')
-    .replace(/\\\[/g, '\n$$\n')
-    .replace(/\\\]/g, '\n$$\n')
+    // 2. Chuyển đổi ký hiệu chuẩn, nhưng thêm dấu cách để tránh dính chữ
+    .replace(/\\\(/g, ' $ ')
+    .replace(/\\\)/g, ' $ ')
+    .replace(/\\\[/g, '\n\n$$\n')
+    .replace(/\\\]/g, '\n$$\n\n')
 
-    // 3. Đảm bảo khối $$ luôn có dòng trống bao quanh để remark-math nhận diện đúng
-    // Nhưng chỉ áp dụng cho $$, không áp dụng cho $ đơn
-    .replace(/(?<!\$)\$\$(?!\$)/g, '\n$$\n'); 
+    // 3. Quan trọng: Đảm bảo Unicode được gộp lại trước khi Render
+    .normalize('NFC'); 
 };
 
   return (

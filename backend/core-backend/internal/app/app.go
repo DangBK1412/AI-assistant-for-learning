@@ -2,6 +2,7 @@ package app
 
 import (
 	"github.com/DangBK1412/backend/core-backend/internal/academic"
+	aitask "github.com/DangBK1412/backend/core-backend/internal/ai-task"
 	"github.com/DangBK1412/backend/core-backend/internal/auth"
 	"github.com/DangBK1412/backend/core-backend/internal/chat"
 	"github.com/DangBK1412/backend/core-backend/internal/feedback"
@@ -17,4 +18,5 @@ type AppContainer struct {
 	ChatService             chat.ChatService
 	LearningResourceService learningresource.ResourceService
 	FeedbackService         feedback.FeedbackService
+	AITaskService           aitask.AITasksService
 }

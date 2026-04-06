@@ -10,6 +10,8 @@ type ReportRepository interface {
 	GetMistakeStats(topicID, classID uint) ([]MistakeStat, error)
 	GetTopicSummary(topicID, classID uint) (*ReportSummary, error)
 	GetDB() *gorm.DB
+	GetTopicByID(id uint) (*models.Topic, error)
+
 	SaveMistake(mistake *models.MistakeLog) error
 	GetStudentProgressList(classID *uint, topicID *uint) ([]models.StudentProgress, error)
 	GetHardestTopics(classID *uint, gradeLevel *uint, limit int) ([]HardestTopicResponse, error)
@@ -57,6 +59,14 @@ func (r *Repository) GetTopicSummary(topicID, classID uint) (*ReportSummary, err
 		Scan(&summary.AverageMastery).Error
 
 	return &summary, err
+}
+
+func (r *Repository) GetTopicByID(id uint) (*models.Topic, error) {
+	var topic models.Topic
+	if err := r.db.First(&topic, id).Error; err != nil {
+		return nil, err
+	}
+	return &topic, nil
 }
 
 func (r *Repository) GetMistakeStats(topicID, classID uint) ([]MistakeStat, error) {

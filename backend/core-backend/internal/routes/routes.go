@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/DangBK1412/backend/core-backend/internal/academic"
+	aitask "github.com/DangBK1412/backend/core-backend/internal/ai-task"
 	"github.com/DangBK1412/backend/core-backend/internal/app"
 	"github.com/DangBK1412/backend/core-backend/internal/auth" // auth handler
 	"github.com/DangBK1412/backend/core-backend/internal/chat"
@@ -46,6 +47,7 @@ func SetupRouter(container *app.AppContainer) *gin.Engine {
 
 	// hybrid route
 	registerAuthRoutes(api, container.AuthService)
+	registerAITaskRoutes(api, container.AITaskService)
 
 	// protected routes
 	protected := api.Group("/")
@@ -167,6 +169,27 @@ func registerLearningResourceRoutes(routeGroup *gin.RouterGroup, service learnin
 		learning_rsc_protected.GET("/files/:id/status", handler.GetStatus)
 	}
 
+}
+
+func registerAITaskRoutes(routeGroup *gin.RouterGroup, service aitask.AITasksService) {
+	handler := aitask.NewHandler(service)
+	ai := routeGroup.Group("/ai")
+
+	// --- CÁC ROUTE CÔNG KHAI / NỘI BỘ (Cho Celery Worker) ---
+	// Đưa topic-context ra ngoài để Celery gọi được mà không cần Token
+	ai.GET("/topic-context/:id", handler.GetTopicContext)
+	ai.POST("/callback-save", handler.AICallbackSave)
+
+	// --- CÁC ROUTE BẢO VỆ (Cho Admin/Teacher UI) ---
+	ai_protected := ai.Group("/")
+	ai_protected.Use(
+		AuthMiddleware(),
+		RoleMiddleware(models.RoleAdmin, models.RoleTeacher),
+	)
+	{
+		// Giữ lại các route cần đăng nhập trên giao diện web
+		ai_protected.POST("/trigger-generate", handler.TriggerGenerate)
+	}
 }
 
 func registerReportRoutes(routeGroup *gin.RouterGroup, service report.ReportService) {

@@ -1,6 +1,8 @@
 package chat
 
 import (
+	"log"
+
 	"github.com/DangBK1412/backend/core-backend/internal/models"
 	"github.com/DangBK1412/backend/core-backend/internal/shared/repository"
 
@@ -16,6 +18,9 @@ type ChatRepository interface {
 	GetMessagesBySession(sessionID uint, lastMessageID uint, pageSize int) ([]models.Message, error)
 	WithTransaction(fn func(txRepo ChatRepository) error) error
 	GetLastMessages(sessionID uint, limit int) ([]models.Message, error)
+	GetSessionByID(id uint) (*models.ChatSession, error)
+	GetTopicIDBySession(sessionID uint) uint
+	Create(value interface{}) error
 }
 
 type Repository struct {
@@ -122,6 +127,10 @@ func (r *Repository) WithTransaction(fn func(txRepo ChatRepository) error) error
 	})
 }
 
+func (r *Repository) Create(value interface{}) error {
+	return r.db.Create(value).Error
+}
+
 func (r *Repository) GetLastMessages(sessionID uint, limit int) ([]models.Message, error) {
 	var messages []models.Message
 	// Lấy N tin nhắn mới nhất, sắp xếp ID giảm dần
@@ -140,4 +149,34 @@ func (r *Repository) GetLastMessages(sessionID uint, limit int) ([]models.Messag
 	}
 
 	return messages, nil
+}
+
+func (r *Repository) GetSessionByID(id uint) (*models.ChatSession, error) {
+	var session models.ChatSession
+	// Sử dụng r.db (là thực thể gorm nội bộ của Repo)
+	err := r.db.First(&session, id).Error
+	return &session, err
+}
+
+func (r *Repository) GetTopicIDBySession(sessionID uint) uint {
+	var debugInfo struct {
+		TopicID uint
+		ClassID *uint
+		Grade   *int
+	}
+
+	r.db.Table("chat_sessions").
+		Select("chat_sessions.class_id, classes.grade_level, topics.id as topic_id").
+		Joins("LEFT JOIN classes ON classes.id = chat_sessions.class_id").
+		Joins("LEFT JOIN topics ON topics.grade_level = classes.grade_level").
+		Where("chat_sessions.id = ?", sessionID).
+		Limit(1).
+		Scan(&debugInfo)
+
+	if debugInfo.TopicID == 0 {
+		log.Printf("[DB ERROR] Session %d không tìm thấy Topic. ClassID: %v, Grade: %v",
+			sessionID, debugInfo.ClassID, debugInfo.Grade)
+	}
+
+	return debugInfo.TopicID
 }

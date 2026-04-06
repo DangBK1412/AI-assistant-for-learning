@@ -119,6 +119,7 @@ services:
     env_file:
       - .env
     environment:
+      - GO_API_URL=${GO_API_URL}
       - OLLAMA_HOST=http://ollama:11434
       - HF_HOME=/app/AI_Models
       - SENTENCE_TRANSFORMERS_HOME=/app/AI_Models

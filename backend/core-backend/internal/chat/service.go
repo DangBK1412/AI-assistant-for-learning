@@ -25,7 +25,7 @@ import (
 var milestoneRe = regexp.MustCompile(`(?i)(x\s*=|đáp án|kết quả|bằng|(?:\d+[\+\-\*\/])+\d+\s*=)`)
 
 type ChatService interface {
-	ProcessMessageStream(sessionID, studentID, classID uint, content string, dataChan chan<- string) error
+	ProcessMessageStream(sessionID, studentID, classID uint, content string, dataChan chan<- string, isGenMode bool) error
 	// ProcessMessageMock(sessionID uint, studentID uint, classID uint, content string) (*models.Message, error)
 	CreateNewChatSession(studentID uint, classID *uint, title string) (*models.ChatSession, error)
 	ProcessImageUpload(dto UploadImageDTO) (map[string]interface{}, error)
@@ -33,6 +33,17 @@ type ChatService interface {
 	GetUserChatHistory(studentID uint, role string, page, pageSize int) ([]models.Message, int64, error)
 	GetSessionsByStudent(studentID uint, page, pageSize int) ([]models.ChatSession, int64, error)
 	GetChatHistory(sessionID uint, lastMessageID uint, pageSize int) ([]models.Message, error)
+
+	PushGenQuestionTask(topicID uint, difficulty string, sessionID uint, userContent string) error
+
+	ProcessMessageWithDetection(sessionID uint, studentID uint, content string, dataChan chan string, isGenMode bool)
+	HandleUserMessage(repo ChatRepository, session *models.ChatSession, msg *models.Message) error
+	GetTopicIDBySession(sessionID uint) uint
+
+	SaveMessage(msg *models.Message) error
+	GetHub() *QuestionHub
+	GetRedisPool() *redis.Pool
+	GetRepo() ChatRepository
 }
 
 type Service struct {
@@ -45,11 +56,13 @@ type Service struct {
 	InternalKey   string
 	celeryClient  *gocelery.CeleryClient
 	redisPool     *redis.Pool
+	hub           *QuestionHub
 }
 
 func NewService(
 	repo ChatRepository, reportService report.ReportService, aiURL string,
-	aiConfig *configs.AIConfig, storage storage.Storage, internalKey string, celeryClient *gocelery.CeleryClient, redisPool *redis.Pool) *Service {
+	aiConfig *configs.AIConfig, storage storage.Storage, internalKey string,
+	celeryClient *gocelery.CeleryClient, redisPool *redis.Pool, hub *QuestionHub) *Service {
 	return &Service{
 		repo:          repo,
 		reportService: reportService,
@@ -62,7 +75,20 @@ func NewService(
 		InternalKey:  internalKey,
 		celeryClient: celeryClient,
 		redisPool:    redisPool,
+		hub:          hub,
 	}
+}
+
+func (s *Service) GetHub() *QuestionHub {
+	return s.hub
+}
+
+func (s *Service) GetRedisPool() *redis.Pool {
+	return s.redisPool
+}
+
+func (s *Service) GetRepo() ChatRepository {
+	return s.repo
 }
 
 func (s *Service) CallPythonAIStream(prompt string, w io.Writer) error {
@@ -110,11 +136,15 @@ func (s *Service) CallPythonAIStream(prompt string, w io.Writer) error {
 	return nil
 }
 
-func (s *Service) ProcessMessageStream(sessionID, studentID, classID uint, content string, dataChan chan<- string) error {
-	// Sử dụng WithTransaction để đảm bảo tính toàn vẹn dữ liệu
+func (s *Service) GetTopicIDBySession(sessionID uint) uint {
+	return s.repo.GetTopicIDBySession(sessionID)
+}
+
+func (s *Service) ProcessMessageStream(sessionID, studentID, classID uint, content string, dataChan chan<- string, isGenMode bool) error {
+	// Sử dụng WithTransaction để đảm bảo tính toàn vẹn: Lưu cả đôi hoặc không lưu gì
 	return s.repo.WithTransaction(func(txRepo ChatRepository) error {
 
-		// 1. Chuẩn bị dữ liệu Message và Session
+		// 1. CHUẨN BỊ dữ liệu Message và Session (Chỉ tạo object trong bộ nhớ, CHƯA LƯU vào DB)
 		userMsg := &models.Message{
 			SessionID:  sessionID,
 			SenderRole: "user",
@@ -127,15 +157,11 @@ func (s *Service) ProcessMessageStream(sessionID, studentID, classID uint, conte
 			ClassID:   &classID,
 		}
 
-		if err := s.HandleUserMessage(txRepo, session, userMsg); err != nil {
-			return fmt.Errorf("handle user message failed: %w", err)
-		}
-
+		// 2. LẤY HISTORY ĐỂ GỬI AI (Lấy các tin nhắn cũ trước đó)
 		const windowSize = 10
 		history, err := txRepo.(*Repository).GetLastMessages(sessionID, windowSize)
 		if err != nil {
-			log.Printf("Lỗi lấy context: %v", err)
-			// Nếu lỗi lấy history, ta vẫn tiếp tục với tin nhắn hiện tại
+			log.Printf("Lỗi lấy context history: %v", err)
 		}
 
 		aiMessages := []map[string]string{
@@ -145,17 +171,21 @@ func (s *Service) ProcessMessageStream(sessionID, studentID, classID uint, conte
 			},
 		}
 
-		// Add history into messages
+		// Thêm lịch sử vào mảng messages gửi cho AI
 		for _, m := range history {
-			role := m.SenderRole
-			// Đảm bảo role khớp với định dạng AI (user/assistant)
 			aiMessages = append(aiMessages, map[string]string{
-				"role":    role,
+				"role":    m.SenderRole,
 				"content": m.Content,
 			})
 		}
 
-		// Request to call AI Service
+		// Thêm tin nhắn HIỆN TẠI của user vào payload gửi AI
+		aiMessages = append(aiMessages, map[string]string{
+			"role":    "user",
+			"content": content,
+		})
+
+		// 3. CẤU HÌNH REQUEST GỌI AI SERVICE
 		reqBody := map[string]interface{}{
 			"model":       "qwen2.5:3b",
 			"messages":    aiMessages,
@@ -164,7 +194,6 @@ func (s *Service) ProcessMessageStream(sessionID, studentID, classID uint, conte
 		}
 		jsonData, _ := json.Marshal(reqBody)
 
-		// Sử dụng context để có thể hủy request nếu cần
 		req, err := http.NewRequestWithContext(
 			context.Background(),
 			"POST",
@@ -180,10 +209,9 @@ func (s *Service) ProcessMessageStream(sessionID, studentID, classID uint, conte
 			req.Header.Set("X-Internal-Key", s.InternalKey)
 		}
 
-		// 4. Thực thi gọi AI Service
+		// 4. THỰC THI GỌI AI SERVICE
 		resp, err := s.HTTPClient.Do(req)
 		if err != nil {
-			// AI không phản hồi -> Rollback tin nhắn User đã lưu ở bước 2
 			return fmt.Errorf("AI Service unreachable: %w", err)
 		}
 		defer resp.Body.Close()
@@ -192,7 +220,7 @@ func (s *Service) ProcessMessageStream(sessionID, studentID, classID uint, conte
 			return fmt.Errorf("AI Service returned error status: %d", resp.StatusCode)
 		}
 
-		// 5. Đọc stream từ Python và đẩy vào channel
+		// 5. ĐỌC STREAM VÀ BUFFER NỘI DUNG (CHƯA LƯU DB)
 		reader := bufio.NewReader(resp.Body)
 		var fullContent bytes.Buffer
 
@@ -202,7 +230,8 @@ func (s *Service) ProcessMessageStream(sessionID, studentID, classID uint, conte
 				if err == io.EOF {
 					break
 				}
-				// Nếu đứt stream giữa chừng -> Rollback để tránh dữ liệu Assistant bị dở dang
+				// QUAN TRỌNG: Nếu đứt stream giữa chừng, return error ở đây
+				// sẽ khiến Transaction ROLLBACK -> User Message sẽ không bị lưu rác.
 				return fmt.Errorf("stream read error: %w", err)
 			}
 
@@ -211,10 +240,10 @@ func (s *Service) ProcessMessageStream(sessionID, studentID, classID uint, conte
 				continue
 			}
 
-			// Gửi dữ liệu thô về channel cho Frontend Handler (SSE format)
+			// Đẩy dữ liệu thô về channel cho Frontend thấy chữ chạy (Real-time)
 			dataChan <- line + "\n\n"
 
-			// Trích xuất content để lưu vào DB sau khi kết thúc stream
+			// Trích xuất content để gom vào bộ nhớ tạm
 			if strings.HasPrefix(line, "data: ") {
 				dataStr := strings.TrimPrefix(line, "data: ")
 				if dataStr == "[DONE]" {
@@ -230,12 +259,19 @@ func (s *Service) ProcessMessageStream(sessionID, studentID, classID uint, conte
 			}
 		}
 
-		// 6. Kiểm tra nội dung phản hồi
+		// 6. KIỂM TRA NỘI DUNG PHẢN HỒI CUỐI CÙNG
 		if fullContent.Len() == 0 {
 			return errors.New("AI service returned empty response")
 		}
 
-		// 7. Lưu tin nhắn Assistant vào DB bằng txRepo
+		// 7. LƯU CẢ HAI TIN NHẮN KHI MỌI THỨ ĐÃ THÀNH CÔNG (COMMIT POINT)
+
+		// Lưu tin nhắn User trước (để đúng thứ tự thời gian/ID)
+		if err := s.HandleUserMessage(txRepo, session, userMsg); err != nil {
+			return fmt.Errorf("failed to save user message at the end: %w", err)
+		}
+
+		// Lưu tin nhắn Assistant ngay sau đó
 		aiMsg := &models.Message{
 			SessionID:  sessionID,
 			SenderRole: "assistant",
@@ -246,8 +282,31 @@ func (s *Service) ProcessMessageStream(sessionID, studentID, classID uint, conte
 			return fmt.Errorf("failed to save assistant message: %w", err)
 		}
 
-		return nil // Hoàn tất thành công -> COMMIT toàn bộ
+		// 8. KÍCH HOẠT PHÂN TÍCH MASTERY (Nếu có)
+		// Vì đã lưu xong cả 2 vào DB, giờ ta có thể gửi task cho Celery chấm điểm
+		if isGenMode {
+			s.triggerMasteryAnalysis(sessionID, studentID, content, fullContent.String())
+		}
+
+		return nil // Kết thúc Transaction thành công -> Toàn bộ dữ liệu được ghi vào DB
 	})
+}
+
+// Sửa lại hàm trong Service của Go
+func (s *Service) triggerMasteryAnalysis(sessionID, studentID uint, userContent, aiResponse string) {
+	// Ép kiểu rõ ràng sang int để Python không bị nhầm lẫn format JSON
+	topicID := s.repo.GetTopicIDBySession(sessionID)
+	_, err := s.celeryClient.Delay(
+		"tasks.update_mastery_score", // Đảm bảo có "tasks." nếu log worker hiện thế
+		int(studentID),
+		int(sessionID),
+		userContent,
+		aiResponse,
+		int(topicID),
+	)
+	if err != nil {
+		log.Printf("[Celery Error] Mastery: %v", err)
+	}
 }
 
 func (s *Service) CreateNewChatSession(studentID uint, classID *uint, title string) (*models.ChatSession, error) {
@@ -368,6 +427,88 @@ func (s *Service) HandleUserMessage(repo ChatRepository, session *models.ChatSes
 	return nil
 }
 
+func (s *Service) ProcessMessageWithDetection(sessionID uint, studentID uint, content string, dataChan chan string, isGenMode bool) {
+	// 1. Detect yêu cầu tạo bài tập
+	if s.detectExerciseRequest(content) {
+		// Gửi thông báo trạng thái ban đầu qua stream
+		s.sendSystemMessage(dataChan, "Đang khởi tạo bài tập mới cho bạn... 📝")
+
+		topicID := s.repo.GetTopicIDBySession(sessionID)
+
+		if topicID == 0 {
+			// Thử lấy Topic mặc định của khối lớp nếu không tìm thấy topic cụ thể
+			// Ví dụ: Lấy topic "Ôn tập tổng hợp" của khối lớp đó
+			topicID = 1
+			log.Printf("Warning: topicID is 0 for session %d. Checking for fallback...", sessionID)
+
+			// Nếu vẫn không có, lúc này mới báo lỗi cho User
+			s.sendSystemMessage(dataChan, "Hệ thống chưa xác định được chương trình học của lớp bạn. Vui lòng thử lại sau hoặc liên hệ giáo viên! 🛠️")
+			return
+		}
+
+		// Gọi hàm PushGenQuestionTask đã sửa ở trên
+		err := s.PushGenQuestionTask(topicID, "medium", sessionID, content)
+
+		if err != nil {
+			s.sendSystemMessage(dataChan, "Rất tiếc, hệ thống đang bận. Vui lòng thử lại sau.")
+			dataChan <- "data: [DONE]\n\n"
+		}
+		// Lưu ý: Không đóng dataChan ở đây nếu Handler còn đang Subscribe Redis
+		return
+	}
+
+	// 2. Logic Chat thường (Giữ nguyên)
+	session, _ := s.repo.GetSessionByID(sessionID)
+	classID := uint(1)
+	if session != nil && session.ClassID != nil {
+		classID = *session.ClassID
+	}
+
+	if err := s.ProcessMessageStream(sessionID, studentID, classID, content, dataChan, isGenMode); err != nil {
+		log.Printf("Stream error: %v", err)
+		dataChan <- `{"status": "error", "content": "Lỗi kết nối AI"}`
+	}
+}
+
+// Helper để format tin nhắn hệ thống gửi về SSE
+func (s *Service) sendSystemMessage(dataChan chan string, msg string) {
+	payload := map[string]string{"content": msg}
+	b, _ := json.Marshal(payload)
+	dataChan <- fmt.Sprintf("data: %s\n\n", string(b))
+}
+
+func (s *Service) detectExerciseRequest(content string) bool {
+	c := strings.ToLower(content)
+	// Regex nhận diện các cụm từ phổ biến
+	patterns := []string{
+		`tạo.*(bài tập|câu hỏi|đề)`,
+		`cho.*(bài|đề|câu hỏi)`,
+		`luyện tập`,
+		`kiểm tra`,
+		`ra.*đề`,
+		`đố.*(em|mình|tôi)`,
+		`give.*exercise`,
+		`test.*me`,
+	}
+
+	for _, p := range patterns {
+		re := regexp.MustCompile(p)
+		if re.MatchString(c) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) PushGenQuestionTask(topicID uint, difficulty string, sessionID uint, userContent string) error {
+	// Payload gửi sang Celery (Python)
+	// Đảm bảo thứ tự và số lượng tham số khớp với định nghĩa bên Python
+	args := []interface{}{topicID, difficulty, sessionID, userContent}
+
+	_, err := s.celeryClient.Delay("tasks.generate_math_question", args...)
+	return err
+}
+
 // getTriggerType xác định xem tin nhắn có thỏa mãn điều kiện phân tích không
 func (s *Service) getTriggerType(session *models.ChatSession, msg *models.Message) string {
 	isMilestone := s.checkMilestone(msg.Content)
@@ -416,4 +557,8 @@ func (s *Service) checkRepetition(sessionID, studentID uint) bool {
 
 	// Trigger nếu chạm mốc 5, 10, 15... (để tránh trigger liên tục mọi tin nhắn sau mốc 5)
 	return count >= 5 && count%5 == 0
+}
+
+func (s *Service) SaveMessage(msg *models.Message) error {
+	return s.repo.SaveMessage(msg)
 }

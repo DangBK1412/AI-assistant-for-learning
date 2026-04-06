@@ -14,3 +14,5 @@ docker exec -it go_core ls -la /app/uploads
 # LỆNH DỌN DẸP (CLEANUP)
 # Dừng và xóa các container đang chạy (giữ lại dữ liệu database)
 docker compose --profile services down
+
+note: fix AI generate question still wrong, didnt generate mastery

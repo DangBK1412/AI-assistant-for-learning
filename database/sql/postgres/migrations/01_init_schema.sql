@@ -86,36 +86,6 @@ CREATE TABLE documents (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
--- =========================
--- 4. KNOWLEDGE BASE & TEACHER RESOURCES
--- =========================
-
--- Thư viện kiến thức dùng chung (Do Admin quản lý)
-CREATE TABLE knowledge_base (
-    id SERIAL PRIMARY KEY,
-    title VARCHAR(255) NOT NULL,
-    content_text TEXT,
-    grade_level INTEGER,
-    subject_category VARCHAR(100), -- Thêm để khớp với struct
-    document_id INTEGER REFERENCES documents(id) ON DELETE SET NULL, -- Liên kết tới file gốc
-    admin_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
-
--- Tài nguyên giáo viên tạo cho lớp học
-CREATE TABLE teacher_resources (
-    id SERIAL PRIMARY KEY,
-    teacher_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
-    class_id INTEGER REFERENCES classes(id) ON DELETE CASCADE,
-    title VARCHAR(255) NOT NULL,
-    content_metadata JSONB, -- Lưu metadata linh hoạt (datatypes.JSON trong Go)
-    document_id INTEGER REFERENCES documents(id) ON DELETE SET NULL,
-    is_active BOOLEAN DEFAULT TRUE,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
-
 -- Lưu trữ các đoạn văn bản đã nhúng Vector (Dành cho Worker Python)
 CREATE TABLE document_chunks (
     id SERIAL PRIMARY KEY,
@@ -134,7 +104,8 @@ CREATE TABLE topics (
     parent_id INTEGER REFERENCES topics(id), 
     topic_name VARCHAR(255) NOT NULL,
     grade_level INTEGER,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE TABLE questions (
@@ -192,12 +163,9 @@ CREATE TABLE student_progress (
     id SERIAL PRIMARY KEY,
     student_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     topic_id INTEGER NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
-    last_interaction_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     mastery_score FLOAT DEFAULT 0.0, -- Điểm thông thạo (0.0 -> 1.0)
-    total_problems_solved INTEGER DEFAULT 0,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE(student_id, topic_id) -- Mỗi học sinh có 1 bản ghi tiến độ cho 1 topic
+    recorded_at DATE DEFAULT CURRENT_DATE,
+    UNIQUE(student_id, topic_id, recorded_at) -- Mỗi học sinh có 1 bản ghi tiến độ cho 1 topic
 );
 
 -- =========================
@@ -233,9 +201,6 @@ CREATE TABLE ai_feedbacks (
 -- Index cho Vector Search (Cực kỳ quan trọng cho hiệu năng RAG)
 CREATE INDEX idx_chunks_vector_hnsw ON document_chunks 
 USING hnsw (embedding vector_cosine_ops);
-CREATE INDEX idx_kb_subject ON knowledge_base(subject_category);
-CREATE INDEX idx_kb_grade ON knowledge_base(grade_level);
-CREATE INDEX idx_tr_class ON teacher_resources(class_id);
 
 CREATE INDEX idx_messages_session ON messages(session_id);
 CREATE INDEX idx_docs_class ON documents(class_id);
@@ -243,11 +208,12 @@ CREATE INDEX idx_docs_status ON documents(processing_status);
 
 CREATE INDEX idx_mistake_student ON mistake_logs(student_id);
 CREATE INDEX idx_mistake_topic ON mistake_logs(topic_id);
-CREATE INDEX idx_progress_student ON student_progress(student_id);
-CREATE INDEX idx_progress_topic ON student_progress(topic_id);
 
 CREATE INDEX idx_feedback_message ON ai_feedbacks(message_id);
 CREATE INDEX idx_feedback_status ON ai_feedbacks(review_status);
+
+CREATE INDEX idx_progress_history_date ON student_progress(recorded_at);
+CREATE INDEX idx_progress_history_composite ON student_progress(student_id, recorded_at);
 
 -- Áp dụng trigger cập nhật thời gian
 CREATE TRIGGER update_users_modtime BEFORE UPDATE ON users FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
@@ -256,5 +222,5 @@ CREATE TRIGGER update_classes_modtime BEFORE UPDATE ON classes FOR EACH ROW EXEC
 CREATE TRIGGER update_docs_modtime BEFORE UPDATE ON documents FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
 CREATE TRIGGER update_chats_modtime BEFORE UPDATE ON chat_sessions FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
 CREATE TRIGGER update_messages_modtime BEFORE UPDATE ON messages FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
-CREATE TRIGGER update_progress_modtime BEFORE UPDATE ON student_progress FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
 CREATE TRIGGER update_feedbacks_modtime BEFORE UPDATE ON ai_feedbacks FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
+CREATE TRIGGER update_topics_modtime BEFORE UPDATE ON topics FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();

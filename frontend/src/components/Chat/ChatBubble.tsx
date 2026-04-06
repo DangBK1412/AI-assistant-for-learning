@@ -9,7 +9,8 @@ interface ChatBubbleProps {
     msg: Message;
     onFeedback?: (messageId: number, type: 'up' | 'down', comment?: string) => void;
     onImageClick?: (url: string) => void;
-    onQuizAnswer: (isCorrect: boolean) => void;
+    // Cập nhật: onQuizAnswer có thể undefined nếu không dùng quiz mode cũ
+    onQuizAnswer?: (isCorrect: boolean) => void; 
     isLoading?: boolean;
 }
 
@@ -37,15 +38,13 @@ const ChatBubble: React.FC<ChatBubbleProps> = ({ msg, onFeedback, onImageClick, 
 
     const displayContent = msg.isStreaming ? msg.text : (hasAnimated ? msg.text : animatedText);
 
-    // --- LOGIC FEEDBACK MỚI ---
-    
+    // --- LOGIC FEEDBACK ---
     const handleVote = async (type: 'up' | 'down') => {
-        if (voted === type) return; // Tránh gửi trùng
+        if (voted === type) return; 
         
         setVoted(type);
         setHasAnimated(true); 
 
-        // Nếu là "Hữu ích" (up), chúng ta có thể gửi feedback ngay lập tức với comment mặc định
         if (type === 'up') {
             try {
                 await feedbackService.submitFeedback({
@@ -58,19 +57,15 @@ const ChatBubble: React.FC<ChatBubbleProps> = ({ msg, onFeedback, onImageClick, 
                 console.error("Failed to submit positive feedback", err);
             }
         } else {
-            // Nếu là "Chưa đúng" (down), hiện form comment để user nhập lý do
             setShowComment(true);
         }
 
-        // Vẫn gọi callback props nếu có để component cha cập nhật UI local
         if (onFeedback) onFeedback(msg.id, type);
     };
 
     const submitComment = async () => {
         if (!comment.trim()) return;
-
         try {
-            // Map category dựa trên trạng thái vote
             const category = voted === 'down' ? 'inaccurate' : 'other';
             const rating = voted === 'down' ? 1 : 5;
 
@@ -92,7 +87,6 @@ const ChatBubble: React.FC<ChatBubbleProps> = ({ msg, onFeedback, onImageClick, 
         }
     };
 
-    // --- GIỮ NGUYÊN PHẦN RENDER UI BÊN DƯỚI ---
     return (
         <div className={`flex ${isUser ? 'justify-end' : 'justify-start'} animate-in fade-in duration-300 group mb-6`}>
             <div className={`flex gap-3 max-w-[85%] ${isUser ? 'flex-row-reverse' : 'flex-row'}`}>
@@ -115,23 +109,27 @@ const ChatBubble: React.FC<ChatBubbleProps> = ({ msg, onFeedback, onImageClick, 
                             </div>
                         )}
 
-                        <div className="overflow-x-auto">
-                            {isLoading && !msg.text ? (
+                        <div className="overflow-x-auto min-w-[50px]">
+                            {/* Hiển thị loading khi đang stream mà chưa có text hoặc đang trong trạng thái chờ */}
+                            {(isLoading || (msg.isStreaming && !msg.text)) ? (
                                 <div className="flex items-center gap-2 py-1 px-2 text-indigo-500 font-medium text-sm">
                                     <div className="w-4 h-4 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin"></div>
-                                    <span>AI đang suy nghĩ...</span>
+                                    <span>{msg.sender === 'bot' ? 'EduAI đang xử lý...' : 'Đang gửi...'}</span>
                                 </div>
                             ) : (
                                 <MarkdownRenderer content={displayContent || ''} />
                             )}
                         </div>
 
+                        {/* RENDER BƯỚC GIẢI (Dành cho bài tập AI sinh ra) */}
                         {!isUser && msg.steps && !msg.isStreaming && (
                             <div className="mt-4 space-y-3 border-t border-gray-100 pt-4">
                                 {msg.steps.map((step, idx) => (
                                     <div key={idx} className="bg-gray-50 p-3 rounded-lg border border-gray-100">
-                                        <h4 className="font-bold text-xs text-indigo-600 uppercase mb-1">{step.title}</h4>
-                                        <MarkdownRenderer content={step.content} />
+                                        <h4 className="font-bold text-[10px] text-indigo-600 uppercase mb-1 tracking-wider">{step.title}</h4>
+                                        <div className="text-sm">
+                                            <MarkdownRenderer content={step.content} />
+                                        </div>
                                         {step.formula && (
                                             <div className="mt-2 bg-white p-2 rounded border border-gray-200 flex justify-center overflow-x-auto">
                                                 <MarkdownRenderer content={`$$${step.formula}$$`} />
@@ -142,15 +140,16 @@ const ChatBubble: React.FC<ChatBubbleProps> = ({ msg, onFeedback, onImageClick, 
                             </div>
                         )}
 
+                        {/* RENDER QUIZ (Nếu Backend trả về dạng trắc nghiệm thực tế) */}
                         {msg.quizData && !msg.isStreaming && (
                             <div className="mt-4 space-y-2 border-t border-gray-100 pt-4">
-                                <p className="font-bold text-sm text-gray-700 mb-3">Chọn đáp án đúng:</p>
+                                <p className="font-bold text-sm text-gray-700 mb-3">Câu hỏi trắc nghiệm:</p>
                                 {msg.quizData.options.map((option, idx) => (
                                     <button
                                         key={idx}
                                         onClick={() => {
                                             setSelectedOption(idx);
-                                            onQuizAnswer(idx === msg.quizData?.correctAnswer);
+                                            onQuizAnswer?.(idx === msg.quizData?.correctAnswer);
                                         }}
                                         disabled={selectedOption !== null}
                                         className={`w-full text-left p-3 rounded-xl border text-sm transition-all flex items-center gap-3
@@ -159,14 +158,14 @@ const ChatBubble: React.FC<ChatBubbleProps> = ({ msg, onFeedback, onImageClick, 
                                             selectedOption === idx ? 'bg-red-50 border-red-500 text-red-700' : 'bg-gray-50 border-gray-100 opacity-60'}
                                         `}
                                     >
-                                        <span className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 border ${selectedOption === idx ? 'bg-current border-transparent text-white' : 'border-gray-300'}`}>
+                                        <span className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 border text-[10px] font-bold ${selectedOption === idx ? 'bg-current border-transparent text-white' : 'border-gray-300'}`}>
                                             {String.fromCharCode(65 + idx)}
                                         </span>
                                         {option}
                                     </button>
                                 ))}
                                 {selectedOption !== null && msg.quizData.explanation && (
-                                    <div className="mt-3 p-3 bg-blue-50 rounded-lg text-xs text-blue-800">
+                                    <div className="mt-3 p-3 bg-blue-50 rounded-lg text-xs text-blue-800 border border-blue-100">
                                         <span className="font-bold">Giải thích: </span>{msg.quizData.explanation}
                                     </div>
                                 )}
@@ -174,23 +173,33 @@ const ChatBubble: React.FC<ChatBubbleProps> = ({ msg, onFeedback, onImageClick, 
                         )}
                     </div>
 
-                    {!isUser && !msg.isStreaming && (
+                    {/* FOOTER ACTIONS (Feedback) */}
+                    {!isUser && !msg.isStreaming && msg.text && (
                         <div className="flex flex-col gap-2">
                             <div className="flex items-center gap-4 ml-1">
-                                <button onClick={() => handleVote('up')} className={`flex items-center gap-1 text-[11px] font-medium ${voted === 'up' ? 'text-green-600' : 'text-gray-400 hover:text-green-500'}`}>
-                                    <ThumbsUp size={14} /> Hữu ích
+                                <button onClick={() => handleVote('up')} className={`flex items-center gap-1 text-[10px] font-bold uppercase tracking-tight ${voted === 'up' ? 'text-green-600' : 'text-gray-400 hover:text-green-500'}`}>
+                                    <ThumbsUp size={12} /> Hữu ích
                                 </button>
-                                <button onClick={() => handleVote('down')} className={`flex items-center gap-1 text-[11px] font-medium ${voted === 'down' ? 'text-red-600' : 'text-gray-400 hover:text-red-500'}`}>
-                                    <ThumbsDown size={14} /> Chưa đúng
+                                <button onClick={() => handleVote('down')} className={`flex items-center gap-1 text-[10px] font-bold uppercase tracking-tight ${voted === 'down' ? 'text-red-600' : 'text-gray-400 hover:text-red-500'}`}>
+                                    <ThumbsDown size={12} /> Chưa đúng
                                 </button>
-                                <button onClick={() => setShowComment(!showComment)} className={`flex items-center gap-1 text-[11px] font-medium ${showComment ? 'text-indigo-600' : 'text-gray-400 hover:text-indigo-500'}`}>
-                                    <MessageSquare size={14} /> Góp ý
+                                <button onClick={() => setShowComment(!showComment)} className={`flex items-center gap-1 text-[10px] font-bold uppercase tracking-tight ${showComment ? 'text-indigo-600' : 'text-gray-400 hover:text-indigo-500'}`}>
+                                    <MessageSquare size={12} /> Góp ý
                                 </button>
                             </div>
                             {showComment && (
-                                <div className="flex items-center gap-2 bg-white border border-indigo-100 p-1.5 rounded-xl shadow-sm">
-                                    <input type="text" placeholder="Góp ý..." className="flex-1 text-xs outline-none px-2 text-gray-600" value={comment} onChange={(e) => setComment(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submitComment()} />
-                                    <button onClick={submitComment} disabled={!comment.trim()} className="p-1.5 bg-indigo-600 text-white rounded-lg"><Send size={12} /></button>
+                                <div className="flex items-center gap-2 bg-white border border-indigo-100 p-1.5 rounded-xl shadow-sm animate-in slide-in-from-top-2 duration-200">
+                                    <input 
+                                        type="text" 
+                                        placeholder="Nhập góp ý của bạn..." 
+                                        className="flex-1 text-xs outline-none px-2 text-gray-600 bg-transparent" 
+                                        value={comment} 
+                                        onChange={(e) => setComment(e.target.value)} 
+                                        onKeyDown={(e) => e.key === 'Enter' && submitComment()} 
+                                    />
+                                    <button onClick={submitComment} disabled={!comment.trim()} className="p-1.5 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50 transition-colors">
+                                        <Send size={12} />
+                                    </button>
                                 </div>
                             )}
                         </div>

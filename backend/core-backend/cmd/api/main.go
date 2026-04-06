@@ -8,6 +8,7 @@ import (
 
 	"github.com/DangBK1412/backend/core-backend/configs"
 	"github.com/DangBK1412/backend/core-backend/internal/academic"
+	aitask "github.com/DangBK1412/backend/core-backend/internal/ai-task"
 	"github.com/DangBK1412/backend/core-backend/internal/app"
 	"github.com/DangBK1412/backend/core-backend/internal/auth"
 	"github.com/DangBK1412/backend/core-backend/internal/chat"
@@ -49,11 +50,14 @@ func main() {
 
 	// init repo
 	authRepo := auth.NewRepository(db)
+	aiTaskRepo := aitask.NewRepository(db)
 	academicRepo := academic.NewRepository(db)
 	learningResourceRepo := learningresource.NewRepository(db)
 	reportRepo := report.NewRepository(db)
 	chatRepo := chat.NewRepository(db)
 	feedbackRepo := feedback.NewRepository(db)
+
+	chatHub := chat.NewHub()
 
 	// init service
 	academicService := academic.NewService(academicRepo)
@@ -61,8 +65,10 @@ func main() {
 	learningResourceService := learningresource.NewService(localStorage, learningResourceRepo, celeryClient)
 	reportService := report.NewService(reportRepo)
 	chatService := chat.NewService(
-		chatRepo, reportService, cfg.AiServiceURL, cfg.AI, localStorage, cfg.InternalKey, celeryClient, redisPool)
+		chatRepo, reportService, cfg.AiServiceURL,
+		cfg.AI, localStorage, cfg.InternalKey, celeryClient, redisPool, chatHub)
 	feedbackService := feedback.NewService(feedbackRepo)
+	aiTaskService := aitask.NewService(aiTaskRepo, celeryClient, reportService, chatService)
 
 	// init app container
 	app := &app.AppContainer{
@@ -72,6 +78,7 @@ func main() {
 		ChatService:             chatService,
 		ReportService:           reportService,
 		FeedbackService:         feedbackService,
+		AITaskService:           aiTaskService,
 	}
 
 	r := routes.SetupRouter(app)
@@ -105,6 +112,7 @@ func runMigration(db *gorm.DB) {
 		&models.ChatSession{},
 		&models.Message{},
 		&models.MistakeLog{},
+		&models.Question{},
 	)
 
 	if err != nil {

@@ -1,6 +1,7 @@
 package report
 
 import (
+	"strconv"
 	"time"
 
 	"github.com/DangBK1412/backend/core-backend/internal/models"
@@ -10,6 +11,7 @@ type ReportService interface {
 	SaveMistake(mistake *models.MistakeLog) error
 	GetTopicReport(topicID uint, classID uint) (*TopicReportResponse, error)
 	GetTopHardestTopics(classID *uint, gradeLevel *uint) ([]HardestTopicResponse, error)
+	GetTopicContext(idStr string) (map[string]interface{}, error)
 }
 
 type Service struct {
@@ -111,4 +113,24 @@ func (s *Service) GetStudentProgressList(classID *uint, topicID *uint) ([]Studen
 
 func (s *Service) GetTopHardestTopics(classID *uint, gradeLevel *uint) ([]HardestTopicResponse, error) {
 	return s.repo.GetHardestTopics(classID, gradeLevel, 10)
+}
+
+func (s *Service) GetTopicContext(idStr string) (map[string]interface{}, error) {
+	id, err := strconv.ParseUint(idStr, 10, 32)
+	if err != nil {
+		return nil, err
+	}
+
+	topic, err := s.repo.GetTopicByID(uint(id))
+	if err != nil {
+		return nil, err
+	}
+
+	// Trả về format mà Python AI Service đang mong đợi
+	return map[string]interface{}{
+		"topic_id":     topic.ID,
+		"name":         topic.TopicName,
+		"grade":        topic.GradeLevel,
+		"instructions": "Sử dụng dấu $ cho công thức LaTeX trong dòng và $$ cho khối. Trả về kết quả dưới dạng JSON có trường content và solution.",
+	}, nil
 }

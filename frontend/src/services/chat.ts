@@ -3,6 +3,11 @@ import Cookies from 'js-cookie';
 
 const API_URL = import.meta.env.VITE_BACKEND_API_URL;
 
+export interface MessageInput {
+  content: string;
+  is_gen_mode?: boolean;
+}
+
 export interface StepItem {
   title: string;
   content: string;
@@ -89,6 +94,7 @@ export const chatService = {
   sendMessageStream: async (
     sessionId: number,
     content: string,
+    isGenMode: boolean = false,
     onChunk: (chunk: string) => void,
     onDone: () => void,
     onError: (err: any) => void
@@ -101,8 +107,15 @@ export const chatService = {
           'Content-Type': 'application/json',
           ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
         },
-        body: JSON.stringify({ content })
+        body: JSON.stringify({ content, is_gen_mode: isGenMode })
       });
+
+      if (response.status === 202) {
+        const result = await response.json();
+        onChunk(result.message || "Hệ thống đang khởi tạo bài tập...");
+        onDone();
+        return;
+      }
 
       if (!response.body) throw new Error("No response body from server");
 

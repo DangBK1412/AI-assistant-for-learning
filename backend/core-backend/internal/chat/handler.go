@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -40,79 +39,106 @@ func (h *Handler) SendMessage(c *gin.Context) {
 		return
 	}
 	studentID := val.(uint)
-	classID := 1
 
-	var input struct {
-		Content string `json:"content" binding:"required"`
-	}
+	var input MessageInput
 	if err := c.ShouldBindJSON(&input); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "message required"})
 		return
 	}
 
-	c.Writer.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	// 1. Thiết lập Header SSE chuẩn
+	c.Writer.Header().Set("Content-Type", "text/event-stream")
 	c.Writer.Header().Set("Cache-Control", "no-cache")
 	c.Writer.Header().Set("Connection", "keep-alive")
-	c.Writer.Header().Set("Transfer-Encoding", "chunked")
-	// Quan trọng khi chạy trên GCP/Nginx: Chặn việc đệm dữ liệu (buffering)
-	c.Writer.Header().Set("X-Accel-Buffering", "no")
+	c.Writer.Header().Set("X-Accel-Buffering", "no") // Quan trọng cho Nginx
 
-	dataChan := make(chan string, 10)
-	errChan := make(chan error, 1)
+	dataChan := make(chan string, 30)
 
 	go func() {
 		defer close(dataChan)
-		if err := h.svc.ProcessMessageStream(uint(sessionID), studentID, uint(classID), input.Content, dataChan); err != nil {
-			errChan <- err
-		}
+
+		// // Bước A: Gửi trạng thái đang xử lý cho UI
+		// dataChan <- `{"status": "processing", "content": "Đang khởi tạo bài tập..."}`
+
+		// // Bước B: Kích hoạt Task qua Service (đã sửa ở bước trước)
+		// topicID := h.svc.GetTopicIDBySession(uint(sessionID))
+
+		// if topicID == 0 {
+		// 	// Thử lấy 1 topic đại diện cho khối lớp (Ví dụ: khối 6 luôn lấy topicID 1)
+		// 	log.Println("Fallback topic used because ID was 0")
+		// 	topicID = 1 // ID an toàn có trong DB
+		// }
+		// err := h.svc.PushGenQuestionTask(topicID, "medium", uint(sessionID), input.Content)
+		// if err != nil {
+		// 	log.Printf("Error pushing gen question task: %v", err)
+		// 	return
+		// }
+
+		// // Bước C: Lắng nghe kết quả stream từ Redis Pub/Sub
+		// // Sử dụng Pool từ Service đã khởi tạo trong main.go
+		// conn := h.svc.GetRedisPool().Get()
+		// defer conn.Close()
+
+		// psc := redis.PubSubConn{Conn: conn}
+		// channelName := fmt.Sprintf("chat_stream_%d", sessionID)
+		// psc.Subscribe(channelName)
+
+		// for {
+		// 	select {
+		// 	case <-c.Request.Context().Done():
+		// 		return
+		// 	default:
+		// 		switch v := psc.Receive().(type) {
+		// 		case redis.Message:
+		// 			payload := string(v.Data)
+		// 			if payload == "[DONE]" {
+		// 				return
+		// 			}
+		// 			dataChan <- payload
+		// 		case error:
+		// 			log.Printf("Redis PubSub error: %v", v)
+		// 			return
+		// 		}
+		// 	}
+		// }
+
+		// Logic Chat thường (Gọi qua ProcessMessageWithDetection của Service)
+		h.svc.ProcessMessageWithDetection(uint(sessionID), studentID, input.Content, dataChan, input.IsGenMode)
+
 	}()
 
+	// 2. Streaming Loop (Đồng nhất format cho cả 2 mode)
 	c.Stream(func(w io.Writer) bool {
 		select {
 		case data, ok := <-dataChan:
 			if !ok {
-				// Kết thúc stream chuẩn
 				fmt.Fprintf(w, "data: [DONE]\n\n")
-				if flusher, ok := w.(http.Flusher); ok {
-					flusher.Flush()
-				}
-				return false
-			}
-			cleanData := strings.ReplaceAll(data, "\n$", " $")
-			cleanData = strings.ReplaceAll(cleanData, "$\n", "$ ")
-
-			// Gửi prefix chuẩn của Server-Sent Events
-			fmt.Fprint(w, "data: ")
-
-			// Dùng json.NewEncoder để ghi thẳng vào writer:
-			// 1. Tự động xử lý UTF-8 cực kỳ an toàn (Hết lỗi font)
-			// 2. SetEscapeHTML(false) để giữ nguyên các ký hiệu toán học như <, >, &
-			enc := json.NewEncoder(w)
-			enc.SetEscapeHTML(false)
-
-			msg := map[string]string{"content": cleanData}
-			if err := enc.Encode(msg); err != nil {
 				return false
 			}
 
-			// Encoder.Encode đã bao gồm một dấu \n, SSE cần thêm một cái nữa \n\n
-			fmt.Fprint(w, "\n")
+			var finalMsg string
+			// Nếu data đã là JSON (từ Redis hoặc ProcessMessageWithDetection)
+			if strings.HasPrefix(data, "{") {
+				finalMsg = data
+			} else if strings.HasPrefix(data, "data: ") {
+				// Trường hợp Service gửi kèm prefix "data: "
+				finalMsg = strings.TrimPrefix(data, "data: ")
+			} else {
+				// Text thô -> Bọc JSON chuẩn role assistant
+				msg := map[string]string{"content": data, "role": "assistant"}
+				b, _ := json.Marshal(msg)
+				finalMsg = string(b)
+			}
+
+			// Gửi đúng format SSE: data: <json>\n\n
+			fmt.Fprintf(w, "data: %s\n\n", strings.TrimSpace(finalMsg))
 
 			if flusher, ok := w.(http.Flusher); ok {
 				flusher.Flush()
 			}
 			return true
 
-		case err := <-errChan:
-			log.Printf("Streaming Error: %v", err)
-			fmt.Fprintf(w, "data: {\"error\": \"Internal Server Error\"}\n\n")
-			if flusher, ok := w.(http.Flusher); ok {
-				flusher.Flush()
-			}
-			return false
-
 		case <-c.Request.Context().Done():
-			// Ngắt kết nối khi User tắt trình duyệt hoặc chuyển trang
 			return false
 		}
 	})
