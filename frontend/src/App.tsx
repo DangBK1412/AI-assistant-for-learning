@@ -10,7 +10,6 @@ import 'katex/dist/katex.min.css';
 import AdminFeedback from './pages/AdminFeedback';
 import StudentManagement from './pages/StudentManagement';
 
-// --- Component bảo vệ Route ---
 const Protectedroute = () => {
   const { user, loading } = useAuth();
 
@@ -18,7 +17,7 @@ const Protectedroute = () => {
     return <div className="h-screen w-screen flex items-center justify-center">Loading...</div>;
   }
 
-  // go to login page ì not login
+  // go to login page if not login
   return user ? <Outlet /> : <Navigate to="/login" replace />;
 };
 

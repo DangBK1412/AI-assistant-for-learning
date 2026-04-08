@@ -6,7 +6,6 @@ import { academicService } from '../../services/academic';
    Types
 ======================= */
 interface Props {
-  // Cập nhật để truyền cả ID và Name
   onSelectClass: (classId: number, className: string) => void;
 }
 
@@ -17,7 +16,6 @@ const ClassList: React.FC<Props> = ({ onSelectClass }) => {
   const [isLoading, setIsLoading] = useState(false);
   const classesPerPage = 6;
 
-  // 1. Mock Data dự phòng
   const mockClasses = [
     { id: 1, class_name: '12A1', grade_level: 12, status: 'active' },
     { id: 2, class_name: '12A5', grade_level: 12, status: 'active' },
@@ -27,18 +25,15 @@ const ClassList: React.FC<Props> = ({ onSelectClass }) => {
     { id: 6, class_name: '11A2', grade_level: 11, status: 'active' },
   ];
 
-  // 2. Logic Fetch Data
   const fetchClasses = useCallback(async () => {
     setIsLoading(true);
     try {
       const response = await academicService.getMyClasses(currentPage, classesPerPage);
       
-      // Nếu có dữ liệu từ API
       if (response && response.data) {
         setClasses(response.data);
         setTotal(response.total);
       } else {
-        // Fallback dùng mock data nếu API trống
         setClasses(mockClasses);
         setTotal(mockClasses.length);
       }
@@ -55,7 +50,6 @@ const ClassList: React.FC<Props> = ({ onSelectClass }) => {
     fetchClasses();
   }, [fetchClasses]);
 
-  // 3. Logic Phân trang
   const totalPages = Math.ceil(total / classesPerPage);
   const startIdx = (currentPage - 1) * classesPerPage + 1;
   const endIdx = Math.min(currentPage * classesPerPage, total);
@@ -69,7 +63,6 @@ const ClassList: React.FC<Props> = ({ onSelectClass }) => {
         </div>
       )}
 
-      {/* Grid Danh sách lớp */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         {classes.map((cls) => (
           <div 
@@ -103,7 +96,6 @@ const ClassList: React.FC<Props> = ({ onSelectClass }) => {
         ))}
       </div>
 
-      {/* 4. Pagination UI */}
       {total > 0 && (
         <div className="flex items-center justify-between bg-white px-6 py-4 rounded-xl border border-gray-100 shadow-sm">
           <p className="text-sm text-gray-500">
@@ -119,7 +111,6 @@ const ClassList: React.FC<Props> = ({ onSelectClass }) => {
               <ChevronLeft size={20} />
             </button>
 
-            {/* Hiển thị số trang */}
             {[...Array(totalPages)].map((_, index) => (
               <button
                 key={index + 1}

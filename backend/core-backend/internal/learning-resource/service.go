@@ -38,12 +38,10 @@ func NewService(storage storage.Storage, repository ResourceRepository, celery *
 }
 
 func (s *Service) Upload(dto UploadDocument, creatorRole string) (uint, error) {
-	// 1. Kiểm tra quyền cơ bản
 	if creatorRole != "admin" && creatorRole != "teacher" {
 		return 0, errors.New("permission denied")
 	}
 
-	// 2. Kiểm tra các Dependency (Phòng tránh Nil Pointer)
 	if s.storage == nil {
 		return 0, errors.New("internal error: storage service not initialized")
 	}
@@ -51,12 +49,10 @@ func (s *Service) Upload(dto UploadDocument, creatorRole string) (uint, error) {
 		return 0, errors.New("internal error: repository not initialized")
 	}
 
-	// 3. Kiểm tra dung lượng (Tối đa 50MB)
 	if dto.FileHeader.Size > 50<<20 {
 		return 0, errors.New("file too large (max 50MB)")
 	}
 
-	// 4. Đọc 512 bytes đầu để nhận diện loại file (MIME)
 	buffer := make([]byte, 512)
 	n, err := dto.File.Read(buffer)
 	if err != nil && err != io.EOF {
@@ -74,7 +70,6 @@ func (s *Service) Upload(dto UploadDocument, creatorRole string) (uint, error) {
 		return 0, errors.New("invalid file type. Only PDF, DOC, DOCX are accepted")
 	}
 
-	// Rebuild lại reader để lưu file vật lý (vì đã đọc mất 512 bytes đầu)
 	fileReader := io.NopCloser(io.MultiReader(
 		bytes.NewReader(buffer[:n]),
 		dto.File,
@@ -104,7 +99,6 @@ func (s *Service) Upload(dto UploadDocument, creatorRole string) (uint, error) {
 
 	if mimeType == "application/pdf" && s.celeryClient != nil {
 		go func(docID uint, filePath string) {
-			// Gọi task Python: tasks.process_pdf
 			_, err := s.celeryClient.Delay("tasks.process_pdf", docID, filePath)
 			if err != nil {
 				log.Printf("[Celery-Error] Failed to send task for doc %d: %v", docID, err)
@@ -138,7 +132,6 @@ func (s *Service) Delete(documentID uint) error {
 	}
 
 	return s.repo.WithTransaction(func(txRepo ResourceRepository) error {
-		// delete file in storage
 		if err := s.storage.Delete(doc.FilePath); err != nil {
 			// if file not exist, ignore error and continue to delete record in DB
 			if !errors.Is(err, os.ErrNotExist) {
@@ -146,7 +139,6 @@ func (s *Service) Delete(documentID uint) error {
 			}
 		}
 
-		// delete record in DB
 		if err := txRepo.Delete(documentID); err != nil {
 			return err
 		}

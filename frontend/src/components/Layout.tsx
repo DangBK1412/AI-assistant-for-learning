@@ -44,7 +44,6 @@ const Layout: React.FC = () => {
     { name: 'Lớp học', path: '/class', icon: <GraduationCap size={20} />, roles: ['teacher'] },
   ];
 
-  // Fetch học kỳ hiện tại
   const fetchSemester = async () => {
     try {
       const data = await academicService.getCurrentSemester();
@@ -102,8 +101,7 @@ const Layout: React.FC = () => {
               </span>
             )}
 
-            {/* --- PHẦN HIỂN THỊ HỌC KỲ --- */}
-            <div className="h-8 w-px bg-gray-200 hidden md:block" /> {/* Thanh ngăn cách dọc */}
+            <div className="h-8 w-px bg-gray-200 hidden md:block" />
 
             <div className="flex items-center gap-3">
               <div className="flex items-center gap-2 px-3 py-1.5 bg-amber-50 text-amber-700 rounded-full border border-amber-100 shadow-sm">
@@ -113,10 +111,9 @@ const Layout: React.FC = () => {
                 </span>
               </div>
 
-              {/* Nút thêm Semester dành riêng cho ADMIN */}
               {user.role === 'admin' && (
                 <button
-                  onClick={() => setIsSemesterModalOpen(true)} // Mở modal thay vì dùng prompt
+                  onClick={() => setIsSemesterModalOpen(true)}
                   className="p-1.5 hover:bg-gray-100 rounded-full text-gray-500 hover:text-indigo-600 transition-colors border border-dashed border-gray-300"
                 >
                   <Plus size={16} />
@@ -193,11 +190,10 @@ const Layout: React.FC = () => {
         </main>
       </div>
 
-      {/* RENDER CÁC MODALS */}
       <CreateSemesterModal
         isOpen={isSemesterModalOpen}
         onClose={() => setIsSemesterModalOpen(false)}
-        onSuccess={fetchSemester} // Truyền function fetch lại data
+        onSuccess={fetchSemester}
       />
 
       <ProfileModal

@@ -53,7 +53,6 @@ const dataSources: Record<FilterType, ProgressData[]> = {
 const StudentProgressChart: React.FC = () => {
   const [filter, setFilter] = useState<FilterType>('5months');
 
-  // Lấy dữ liệu dựa trên filter
   const currentData = useMemo(() => dataSources[filter], [filter]);
 
   return (
@@ -145,7 +144,6 @@ const StudentProgressChart: React.FC = () => {
               wrapperStyle={{paddingBottom: '25px', fontSize: '12px', fontWeight: 500}} 
             />
             
-            {/* Area Điểm trung bình */}
             <Area 
               name="Điểm trung bình"
               type="monotone" 
@@ -157,7 +155,6 @@ const StudentProgressChart: React.FC = () => {
               animationDuration={800}
             />
             
-            {/* Area % Hoàn thành */}
             <Area 
               name="% Hoàn thành"
               type="monotone" 

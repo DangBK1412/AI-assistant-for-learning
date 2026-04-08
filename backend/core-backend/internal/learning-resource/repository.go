@@ -22,8 +22,6 @@ type ResourceRepository interface {
 type Repository struct {
 	db        *gorm.DB
 	Documents *repository.BaseRepository[models.Document]
-	// KnowledgeBases   *repository.BaseRepository[models.KnowledgeBase]
-	// TeacherResources *repository.BaseRepository[models.TeacherResource]
 }
 
 func NewRepository(db *gorm.DB) *Repository {
@@ -34,8 +32,6 @@ func NewRepository(db *gorm.DB) *Repository {
 	return &Repository{
 		db:        db,
 		Documents: repository.NewBaseRepository[models.Document](db),
-		// KnowledgeBases:   repository.NewBaseRepository[models.KnowledgeBase](db),
-		// TeacherResources: repository.NewBaseRepository[models.TeacherResource](db),
 	}
 }
 
@@ -65,7 +61,6 @@ func (r *Repository) WithTransaction(fn func(txRepo ResourceRepository) error) e
 }
 
 func (r *Repository) GetFiles(filter ResourceFilterDTO) ([]models.Document, int64, error) {
-	// 1. Định nghĩa các filters
 	filterByGrade := func(db *gorm.DB) *gorm.DB {
 		if filter.GradeID > 0 {
 			return db.Where("grade_level = ?", filter.GradeID)
@@ -73,7 +68,6 @@ func (r *Repository) GetFiles(filter ResourceFilterDTO) ([]models.Document, int6
 		return db
 	}
 
-	// 2. Gọi GetWithScopes (truyền page và pageSize riêng biệt)
 	return r.Documents.GetWithScopes(
 		filter.Page,
 		filter.PageSize,
@@ -86,7 +80,6 @@ func (r *Repository) GetDocumentStatus(id uint) (string, error) {
 		return "", errors.New("database connection is nil")
 	}
 	var doc models.Document
-	// Chỉ lấy cột cần thiết để tối ưu hiệu suất
 	err := r.db.Model(&models.Document{}).Select("processing_status").Where("id = ?", id).First(&doc).Error
 	return doc.ProcessingStatus, err
 }

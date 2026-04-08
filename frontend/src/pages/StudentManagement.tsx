@@ -18,7 +18,6 @@ const StudentManagement: React.FC = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
 
-  // Handlers
   const handleSelectClass = (id: number, name: string) => 
     setViewState({ ...viewState, classId: id, className: name });
 
@@ -44,7 +43,6 @@ const StudentManagement: React.FC = () => {
     }
   };
 
-  // 1. Màn hình Chi tiết học sinh
   if (viewState.studentId) {
     return (
       <StudentDetailView 
@@ -56,13 +54,10 @@ const StudentManagement: React.FC = () => {
     );
   }
 
-  // 2. Màn hình Danh sách học sinh trong lớp (CẬP NHẬT TẠI ĐÂY)
   if (viewState.classId) {
     return (
       <div className="bg-gray-50 min-h-screen">
-        {/* Container chính bao bọc ClassDetailView và Thống kê */}
         <div className="p-8 space-y-8">
-          {/* Header phụ cho View chi tiết lớp */}
           <div className="flex items-center justify-between mb-2">
             <div className="flex items-center gap-3">
                <div className="p-2 bg-indigo-100 rounded-lg text-indigo-600">
@@ -76,7 +71,6 @@ const StudentManagement: React.FC = () => {
           </div>
 
           <div className="grid grid-cols-1 xl:grid-cols-3 gap-8">
-            {/* Cột trái: Danh sách học sinh (Chiếm 2/3) */}
             <div className="xl:col-span-2">
               <ClassDetailView 
                 classId={viewState.classId} 
@@ -86,7 +80,6 @@ const StudentManagement: React.FC = () => {
               />
             </div>
 
-            {/* Cột phải: Thống kê chủ đề khó của lớp (Chiếm 1/3) */}
             <div className="xl:col-span-1 space-y-6">
               <div className="sticky top-8">
                 <DifficultTopicsCard 
@@ -95,7 +88,6 @@ const StudentManagement: React.FC = () => {
                   title={`Chủ đề khó nhất - ${viewState.className}`}
                 />
                 
-                {/* Thông tin bổ sung (Optional) */}
                 <div className="mt-4 p-4 bg-blue-50 border border-blue-100 rounded-xl flex gap-3 text-blue-700 shadow-sm">
                   <Info size={20} className="shrink-0" />
                   <p className="text-xs leading-relaxed">
@@ -110,7 +102,6 @@ const StudentManagement: React.FC = () => {
     );
   }
 
-  // 3. Màn hình mặc định: Danh sách lớp học
   return (
     <div className="p-8 bg-gray-50 min-h-screen">
       <div className="mb-8 flex flex-col md:flex-row md:items-center justify-between gap-4">

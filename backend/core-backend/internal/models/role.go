@@ -1,6 +1,6 @@
 package models
 
-// NOTES: this not using for migration!
+// NOTES: this not using for migration
 
 type UserRole string
 
@@ -10,7 +10,6 @@ const (
 	RoleStudent UserRole = "student"
 )
 
-// Helper để convert sang string nếu cần
 func (r UserRole) String() string {
 	return string(r)
 }

@@ -42,7 +42,6 @@ const DifficultTopicsCard: React.FC<DifficultTopicsCardProps> = ({
         response = await reportService.getHardestTopicsGlobal();
       }
       
-      // Giả định API trả về { data: [...] }
       setTopics(response.data || []);
     } catch (error) {
       console.error("Error fetching hardest topics:", error);

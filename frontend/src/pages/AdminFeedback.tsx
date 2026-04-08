@@ -16,22 +16,18 @@ const AdminFeedback: React.FC = () => {
   const [feedbacks, setFeedbacks] = useState<AIFeedback[]>([]);
   const [loading, setLoading] = useState(false);
 
-  // Pagination State
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize] = useState(10);
   const [totalItems, setTotalItems] = useState(0);
 
-  // 1. Fetch dữ liệu từ API
   const fetchFeedbacks = async () => {
     setLoading(true);
     try {
-      // Backend của bạn hỗ trợ lọc theo status, ở đây mặc định lấy tất cả hoặc filter theo search nếu cần
       const response = await feedbackService.getAllFeedbacks(currentPage, pageSize);
       setFeedbacks(response.data);
       setTotalItems(response.pagination.total);
     } catch (error) {
       console.error("Lỗi khi fetch feedback:", error);
-      // Nếu lỗi API, có thể dùng mockData ở đây để UI không trống
       setFeedbacks(mockData as any); 
       setTotalItems(mockData.length);
     } finally {
@@ -43,7 +39,6 @@ const AdminFeedback: React.FC = () => {
     fetchFeedbacks();
   }, [currentPage]);
 
-  // 2. Xử lý cập nhật trạng thái feedback (Resolve)
   const handleResolve = async (id: number) => {
     try {
       await feedbackService.reviewFeedback(id, {
@@ -58,7 +53,6 @@ const AdminFeedback: React.FC = () => {
     }
   };
 
-  // Hàm helper để render status badge
   const renderStatus = (status: string) => {
     const isResolved = status === 'applied' || status === 'reviewed';
     return (
@@ -183,7 +177,6 @@ const AdminFeedback: React.FC = () => {
 
             {/* Modal Body */}
             <div className="flex-1 overflow-y-auto p-8 space-y-8">
-              {/* Thông tin học sinh */}
               <div className="flex items-center justify-between bg-gray-50 p-4 rounded-xl">
                 <div className="flex items-center gap-3">
                   <div className="w-12 h-12 bg-indigo-100 rounded-full flex items-center justify-center text-indigo-600 font-bold text-lg">
@@ -202,14 +195,12 @@ const AdminFeedback: React.FC = () => {
                 </div>
               </div>
 
-              {/* So sánh Đối chiếu (Markdown hỗ trợ Latex) */}
               <div className="space-y-6">
                 <section>
                   <h5 className="text-[10px] font-bold text-indigo-500 uppercase tracking-widest mb-2 flex items-center gap-2">
                     <MessageCircle size={14}/> Nội dung tin nhắn
                   </h5>
                   <div className="prose prose-sm max-w-none p-4 bg-white border rounded-xl shadow-sm">
-                    {/* Ở đây ta render nội dung tin nhắn mà AI đã phản hồi */}
                     <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>
                       {(selectedFeedback as any).message?.content || "Không tìm thấy nội dung tin nhắn liên quan."}
                     </ReactMarkdown>
@@ -264,7 +255,6 @@ const AdminFeedback: React.FC = () => {
   );
 };
 
-// Mock data dự phòng khi backend không phản hồi hoặc đang dev
 const mockData = [
   {
     id: 1,

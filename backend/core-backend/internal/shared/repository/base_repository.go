@@ -36,13 +36,11 @@ func (r *BaseRepository[T]) GetWithScopes(page, pageSize int, scopes ...func(*go
 	var entities []T
 	var total int64
 
-	// Query để đếm (chưa có paginate)
 	query := r.db.Model(new(T)).Scopes(scopes...)
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 
-	// Query để lấy dữ liệu (thêm paginate vào cuối)
 	err := query.Scopes(r.Paginate(page, pageSize)).Find(&entities).Error
 
 	return entities, total, err
@@ -80,7 +78,6 @@ func (r *BaseRepository[T]) WithTransaction(fn func(tx *gorm.DB) error) error {
 // helper scope
 func (r *BaseRepository[T]) Paginate(page, pageSize int) func(db *gorm.DB) *gorm.DB {
 	return func(db *gorm.DB) *gorm.DB {
-		// Nếu truyền page = -1 hoặc pageSize = -1 thì không phân trang
 		if page <= 0 && pageSize <= 0 {
 			return db
 		}

@@ -30,13 +30,11 @@ type StatItem = {
     Component
 ======================= */
 const AdminDashboard: React.FC = () => {
-  // 1. States Quản lý View & Chế độ
   const [activeView, setActiveView] = useState<'dashboard' | 'teacher_mgmt' | 'student_mgmt'>('dashboard');
   const [isMockMode, setIsMockMode] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [loading, setLoading] = useState(false);
 
-  // 2. States Dữ liệu
   const [displayUsers, setDisplayUsers] = useState<UserAccount[]>([]);
   const [aiConfig, setAiConfig] = useState({
     detailLevel: 3,
@@ -52,7 +50,6 @@ const AdminDashboard: React.FC = () => {
     { id: 999, username: 'admin_root', full_name: 'Quản trị viên', email: 'admin@system.com', role: 'admin', is_active: true, created_at: '2025-01-01T00:00:00Z' }
   ]);
 
-  // 3. Logic Fetch Data (Cho Quản lý User)
   const fetchUserData = useCallback(async () => {
     if (activeView === 'dashboard') return;
     setLoading(true);
@@ -144,12 +141,9 @@ const AdminDashboard: React.FC = () => {
             ))}
           </div>
 
-          {/* Report Sections - Tích hợp Component mới */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* Cột 1: Thống kê toàn hệ thống */}
             <DifficultTopicsCard mode="global" title="Top 10 Chủ đề khó (Toàn hệ thống)" />
             
-            {/* Cột 2: Thống kê theo Khối */}
             <DifficultTopicsCard mode="grade" filterId={6} title="Chủ đề gây khó khăn - Khối 6" />
             <DifficultTopicsCard mode="grade" filterId={7} title="Chủ đề gây khó khăn - Khối 7" />
             <DifficultTopicsCard mode="grade" filterId={8} title="Chủ đề gây khó khăn - Khối 8" />
@@ -170,7 +164,6 @@ const AdminDashboard: React.FC = () => {
             onAction={handleUserAction}
           />
           
-          {/* Nếu là trang quản lý học sinh, hiển thị thêm thống kê theo khối lớp 12 dưới bảng */}
           {/* {activeView === 'student_mgmt' && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-8">
                <DifficultTopicsCard mode="grade" filterId={12} title="Phân tích khó khăn - Khối 12" />

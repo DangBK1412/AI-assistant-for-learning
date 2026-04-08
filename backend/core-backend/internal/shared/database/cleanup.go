@@ -6,6 +6,7 @@ import (
 
 	"gorm.io/gorm"
 )
+// curently unused
 
 // remove old log entries from uni_logs table older than specified days
 func CleanOldLogs(db *gorm.DB, days int) {

@@ -14,7 +14,7 @@ import { academicService } from '../services/academic';
 type User = {
   id: number;
   name: string;
-  full_name?: string; // todo fix this
+  full_name?: string;
   role: 'student' | 'teacher' | 'admin' | string;
   grade: number | null
 };

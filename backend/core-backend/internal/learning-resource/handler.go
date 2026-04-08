@@ -23,7 +23,6 @@ func NewHandler(service ResourceService) *Handler {
 
 // POST /learning-resources/files/uploads
 func (h *Handler) Upload(c *gin.Context) {
-	// 1. Lấy thông tin từ Middleware
 	userID := c.GetUint("userID")
 	if userID == 0 {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
@@ -37,14 +36,12 @@ func (h *Handler) Upload(c *gin.Context) {
 		return
 	}
 
-	// 2. Lấy các text fields TRƯỚC khi lấy File (Quy tắc an toàn cho multipart)
 	title := c.PostForm("title")
 	if title == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Title is required"})
 		return
 	}
 
-	// Xử lý GradeLevel (Chuyển sang uint)
 	gradeRaw := c.DefaultPostForm("grade_level", "0")
 	gradeVal, err := strconv.ParseUint(gradeRaw, 10, 32)
 	if err != nil {
@@ -53,7 +50,6 @@ func (h *Handler) Upload(c *gin.Context) {
 	}
 	grade := uint(gradeVal)
 
-	// Xử lý ClassID (Optional)
 	var classIDPtr *uint
 	classIDStr := c.PostForm("class_id")
 	if classIDStr != "" && classIDStr != "0" {
@@ -63,7 +59,6 @@ func (h *Handler) Upload(c *gin.Context) {
 		}
 	}
 
-	// 3. Lấy File SAU CÙNG
 	file, header, err := c.Request.FormFile("file")
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "File is required or invalid"})
@@ -71,7 +66,6 @@ func (h *Handler) Upload(c *gin.Context) {
 	}
 	defer file.Close()
 
-	// 4. Đóng gói vào DTO
 	dto := UploadDocument{
 		File:       file,
 		FileHeader: header,
@@ -112,7 +106,6 @@ func (h *Handler) View(c *gin.Context) {
 	ext := strings.ToLower(filepath.Ext(doc.FileName))
 	contentType := ""
 
-	// Ép kiểu dựa trên đuôi file để tránh Go nhận diện nhầm Office thành ZIP
 	switch ext {
 	case ".pdf":
 		contentType = "application/pdf"
@@ -167,7 +160,6 @@ func (h *Handler) Download(c *gin.Context) {
 	}
 	defer reader.Close()
 
-	// Detect MIME từ nội dung
 	buffer := make([]byte, 512)
 	n, err := reader.Read(buffer)
 	if err != nil && err != io.EOF {
@@ -228,7 +220,6 @@ func (h *Handler) GetFiles(c *gin.Context) {
 
 // GET /api/v1/documents/:id/status
 func (h *Handler) GetStatus(c *gin.Context) {
-	// Lấy ID từ URL (vd: /api/v1/documents/15/status)
 	idParam := c.Param("id")
 	id, err := strconv.ParseUint(idParam, 10, 32)
 	if err != nil {

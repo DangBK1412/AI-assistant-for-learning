@@ -8,7 +8,6 @@ from sympy import re
 OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://ollama:11434")
 client = ollama.AsyncClient(host=OLLAMA_HOST)
 
-# Prompt cho Chatbot
 SYSTEM_PROMPT = (
     "Bạn là trợ lý toán học EduAI. Quy tắc hiển thị:\n"
     "1. CÔNG THỨC TRONG DÒNG: Luôn viết dạng $A = B$. Tuyệt đối KHÔNG xuống dòng sau dấu $.\n"
@@ -35,7 +34,6 @@ async def call_llm_base(messages: List[Dict[str, str]], model: str = "qwen2.5:3b
         content = response['message']['content']
         
         if is_json:
-            # Làm sạch chuỗi nếu AI trả về markdown code block
             clean_content = content.replace("```json", "").replace("```", "").strip()
             return json.loads(clean_content)
         return content
@@ -72,10 +70,8 @@ async def call_ai_service_to_analyze(context_text: str, trigger_type: str, topic
         {"role": "user", "content": user_task}
     ]
 
-    # Gọi base LLM (đã hỗ trợ cấu hình response_format={"type": "json_object"})
     result = await call_llm_base(messages, is_json=True)
 
-    # Default fallback nếu parse lỗi hoặc AI không trả về topic_id
     default_result = {
         "has_mistake": False,
         "mistake_type": None,
@@ -85,7 +81,6 @@ async def call_ai_service_to_analyze(context_text: str, trigger_type: str, topic
     }
     
     if result:
-        # Đảm bảo topic_id trả về là kiểu int
         try:
             result["topic_id"] = int(result.get("topic_id", 1))
         except:
@@ -119,7 +114,6 @@ async def call_ai_to_generate_question(topic_context: Dict[str, Any], difficulty
         {"role": "user", "content": user_task}
     ]
 
-    # Sử dụng lại hàm call_llm_base bạn đã viết rất tốt ở trên
     return await call_llm_base(messages, is_json=True)
 
 async def call_ai_stream_to_generate(topic_context: Dict[str, Any], difficulty: str):
@@ -149,14 +143,12 @@ async def call_ai_stream_to_generate(topic_context: Dict[str, Any], difficulty: 
     ]
 
     try:
-        # Gọi stream từ Ollama
         async for part in await client.chat(
-            model="qwen2.5:3b", # Hoặc model bạn đang dùng
+            model="qwen2.5:3b",
             messages=messages,
             stream=True,
             options={"temperature": 0.7}
         ):
-            # part['message']['content'] chứa chunk văn bản mới nhất
             yield part['message']['content']
             
     except Exception as e:

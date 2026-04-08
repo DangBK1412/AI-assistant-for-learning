@@ -10,5 +10,5 @@ type UploadImageDTO struct {
 
 type MessageInput struct {
     Content   string `json:"content" binding:"required"`
-    IsGenMode bool   `json:"is_gen_mode"` // User chủ động nhấn nút "Tạo bài tập"
+    IsGenMode bool   `json:"is_gen_mode"`
 }

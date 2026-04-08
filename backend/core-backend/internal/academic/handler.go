@@ -81,7 +81,7 @@ func (h *Handler) CreateSemester(c *gin.Context) {
 	}
 
 	semester := models.Semester{
-		AcademicYear: input.AcademicYear, // Map "AcademicYear" của DTO vào "Year" của Model
+		AcademicYear: input.AcademicYear,
 		Term:         input.Term,
 		IsActive:     true,
 	}
@@ -121,7 +121,6 @@ func (h *Handler) GetStudentGradeByStudentID(c *gin.Context) {
 func (h *Handler) GetMyClasses(c *gin.Context) {
 	teacherID := c.GetUint("userID")
 
-	// Parse query params
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "10"))
 	semesterID, _ := strconv.ParseUint(c.Query("semester_id"), 10, 32)
@@ -143,7 +142,6 @@ func (h *Handler) GetMyClasses(c *gin.Context) {
 // GET /academic/classrooms/:id/students
 // EXAMPLE: /academic/classrooms/1/students?page=1&pageSize=10
 func (h *Handler) GetStudentsInClass(c *gin.Context) {
-	// 1. Parse Class ID từ URL
 	classIDStr := c.Param("id")
 	classID, err := strconv.ParseUint(classIDStr, 10, 32)
 	if err != nil {
@@ -185,7 +183,6 @@ func (h *Handler) GetCurrentSemester(c *gin.Context) {
 
 // GET /academic/students/:id/info
 func (h *Handler) GetStudentAcademicInfo(c *gin.Context) {
-	// 1. Lấy StudentID từ Param
 	studentIDStr := c.Param("id")
 	studentID, err := strconv.ParseUint(studentIDStr, 10, 32)
 	if err != nil {
@@ -193,21 +190,17 @@ func (h *Handler) GetStudentAcademicInfo(c *gin.Context) {
 		return
 	}
 
-	// 2. Gọi Service để lấy ClassID
 	classID, err := h.svc.GetClassIDByStudentID(uint(studentID))
 	if err != nil {
-		// Nếu không tìm thấy lớp, có thể trả về lỗi hoặc class_id = 0
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 		return
 	}
 
-	// 3. Gọi Service để lấy GradeLevel (Tận dụng hàm cũ của bạn)
 	gradeLevel, err := h.svc.GetStudentGradeByStudentID(uint(studentID))
 	if err != nil {
-		gradeLevel = 0 // Hoặc xử lý lỗi tùy bạn
+		gradeLevel = 0
 	}
 
-	// 4. Trả về kết quả
 	c.JSON(http.StatusOK, gin.H{
 		"student_id":  studentID,
 		"class_id":    classID,

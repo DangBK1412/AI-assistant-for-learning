@@ -13,10 +13,9 @@ import (
 func Seed(db *gorm.DB) {
 	log.Println("Checking and seeding data...")
 
-	// 1. Kiểm tra dữ liệu cũ
 	var count int64
 	db.Model(&models.User{}).Count(&count)
-	if count > 3 { // Nếu đã có nhiều hơn dữ liệu cơ bản thì dừng
+	if count > 3 {
 		log.Println("Data already exists, skipping seed.")
 		return
 	}
@@ -113,7 +112,7 @@ func Seed(db *gorm.DB) {
 		{Name: "Chương 8: Hình đồng dạng", GradeLevel: 8, Topics: []string{"Tam giác đồng dạng", "Các trường hợp đồng dạng của tam giác", "Hình đồng dạng phối cảnh"}},
 		{Name: "Chương 9: Một số yếu tố xác suất", GradeLevel: 8, Topics: []string{"Cách tính xác suất bằng tỉ số", "Xác suất thực nghiệm và lý thuyết"}},
 
-		// --- LỚP 9 (Đã có trong code của bạn, thêm vào đây để đủ bộ) ---
+		// --- LỚP 9 ---
 		{Name: "Chương I: Phương trình và hệ phương trình bậc nhất hai ẩn", GradeLevel: 9, Topics: []string{"Khái niệm phương trình bậc nhất hai ẩn", "Giải hệ hai phương trình bậc nhất hai ẩn", "Giải bài toán bằng cách lập hệ phương trình"}},
 		{Name: "Chương II: Phương trình và bất phương trình bậc nhất một ẩn", GradeLevel: 9, Topics: []string{"Bất đẳng thức", "Bất phương trình bậc nhất một ẩn", "Giải bài toán bằng cách lập phương trình bậc nhất một ẩn"}},
 		{Name: "Chương III: Căn bậc hai và căn bậc ba", GradeLevel: 9, Topics: []string{"Căn bậc hai và căn thức bậc hai", "Tính chất của căn bậc hai", "Căn bậc ba"}},
@@ -125,7 +124,6 @@ func Seed(db *gorm.DB) {
 	}
 
 	for _, ch := range allChapters {
-		// 1. Tạo chương cha (Root)
 		parentTopic := models.Topic{
 			TopicName:  ch.Name,
 			GradeLevel: ch.GradeLevel,
@@ -133,7 +131,6 @@ func Seed(db *gorm.DB) {
 		}
 		db.Create(&parentTopic)
 
-		// 2. Tạo các chủ đề con
 		for _, topicName := range ch.Topics {
 			childTopic := models.Topic{
 				TopicName:  topicName,
@@ -143,50 +140,6 @@ func Seed(db *gorm.DB) {
 			db.Create(&childTopic)
 		}
 	}
-
-	// --- SEED QUESTIONS (10 câu hỏi mẫu) ---
-	// for i, t := range topics {
-	// 	db.Create(&models.Question{
-	// 		TopicID:    &t.ID,
-	// 		Content:    fmt.Sprintf("Bài tập mẫu về %s: Tính giá trị của biểu thức $x_%d$", t.TopicName, i),
-	// 		Difficulty: "medium",
-	// 		Solution:   "Lời giải chi tiết sử dụng công thức LaTeX...",
-	// 	})
-	// }
-
-	// --- SEED DOCUMENTS & CHUNKS (10 tài liệu mẫu) ---
-	// for i := 1; i <= 10; i++ {
-	// 	doc := models.Document{
-	// 		FileName:         fmt.Sprintf("Tai_lieu_chuong_%d.pdf", i),
-	// 		FilePath:         fmt.Sprintf("/uploads/docs/chuong_%d.pdf", i),
-	// 		UploadedBy:       &teacher.ID,
-	// 		ClassID:          &class.ID,
-	// 		GradeLevel:       9,
-	// 		ProcessingStatus: "completed",
-	// 	}
-	// 	db.Create(&doc)
-	// }
-
-	// --- SEED MISTAKE LOGS (10 bản ghi lỗi cho học sinh đầu tiên) ---
-	// mistakeTypes := []string{"Logic", "Tính toán", "Hổng kiến thức", "Đọc nhầm đề"}
-	// for i := 1; i <= 10; i++ {
-	// 	db.Create(&models.MistakeLog{
-	// 		StudentID:   students[0].ID, // Gán cho học sinh đầu tiên để dễ test dashboard
-	// 		ClassID:     class.ID,
-	// 		TopicID:     topics[i%len(topics)].ID,
-	// 		MistakeType: mistakeTypes[i%len(mistakeTypes)],
-	// 	})
-	// }
-
-	// --- SEED STUDENT PROGRESS (Tiến độ cho 10 topics của học sinh 1) ---
-	// for i, t := range topics {
-	// 	db.Create(&models.StudentProgress{
-	// 		StudentID:           students[0].ID,
-	// 		TopicID:             t.ID,
-	// 		MasteryScore:        0.45 + (0.05 * float64(t.ID%10)), // Điểm ảo từ 0.45 -> 0.95
-	// 		TotalProblemsSolved: 5 + i,
-	// 	})
-	// }
 
 	log.Println("Seeding 10 records per table completed successfully!")
 }

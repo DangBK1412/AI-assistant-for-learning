@@ -27,7 +27,6 @@ RUN go mod download
 
 COPY . .
 
-# Build ứng dụng
 RUN go build -o main ./cmd/api/main.go
 
 # --- STAGE 2: Production ---
@@ -42,11 +41,9 @@ RUN apt-get update && apt-get install -y \
 COPY --from=builder /usr/local/lib/libtokenizers* /usr/local/lib/
 RUN ldconfig
 
-# Tạo user và thư mục uploads bảo mật
 RUN groupadd -r appgroup && useradd -r -g appgroup appuser
 RUN mkdir -p /app/uploads && chown -R appuser:appgroup /app && chmod 775 /app/uploads
 
-# Copy binary từ stage builder
 COPY --from=builder /app/main .
 
 RUN mkdir -p /app/config
@@ -57,7 +54,6 @@ RUN [ -d /app/config ] && cp -r /app/config /app/ || echo "Config folder not fou
 RUN chown -R appuser:appgroup /app
 USER appuser
 
-# Biến môi trường
 ENV PORT=8080
 ENV TOKENIZER_PATH=/app/tokenizer.json
 

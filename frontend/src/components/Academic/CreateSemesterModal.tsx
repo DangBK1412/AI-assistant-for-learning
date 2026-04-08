@@ -26,7 +26,7 @@ const CreateSemesterModal: React.FC<Props> = ({ isOpen, onClose, onSuccess }) =>
         academic_year: formData.academic_year,
         term: formData.term,
         is_active: true,
-        // Backend sẽ tự xử lý Date nếu để trống hoặc gửi current date
+        // Backend auto handle start_date and end_date based on academic_year and term, so we can send dummy dates here
         start_date: new Date().toISOString(),
         end_date: new Date().toISOString(),
       });

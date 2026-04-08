@@ -34,7 +34,7 @@ type ClassResponse struct {
 
 	// Thông tin giáo viên
 	TeacherID   *uint  `json:"teacher_id,omitempty"`
-	TeacherName string `json:"teacher_name"` // Đổi từ Teacher thành TeacherName
+	TeacherName string `json:"teacher_name"`
 
 	// Thông tin học kỳ
 	SemesterID   uint   `json:"semester_id"`
@@ -45,16 +45,15 @@ type ClassResponse struct {
 type CreateSemesterInput struct {
 	AcademicYear string `json:"academic_year" binding:"required"`
 	Term         int    `json:"term" binding:"required,min=1,max=2"`
-	// Cho phép gửi string từ frontend, service sẽ parse sau
-	StartDate string `json:"start_date"`
-	EndDate   string `json:"end_date"`
+	StartDate    string `json:"start_date"`
+	EndDate      string `json:"end_date"`
 }
 
 type SemesterResponse struct {
 	ID           uint      `json:"id"`
-	Year         string    `json:"academic_year"` // Tên cột trong DB là academic_year
+	Year         string    `json:"academic_year"`
 	Term         int       `json:"term"`
-	SemesterName string    `json:"semester_name"` // Hiển thị: "2025-2026 - Kỳ 1"
+	SemesterName string    `json:"semester_name"` // "2025-2026 - Kỳ 1"
 	IsActive     bool      `json:"is_active"`
 	StartDate    time.Time `json:"start_date"`
 	EndDate      time.Time `json:"end_date"`
@@ -94,7 +93,6 @@ func ToClassResponse(c models.Class) ClassResponse {
 		SemesterID: c.SemesterID,
 	}
 
-	// Kiểm tra pointer Teacher từ GORM Preload
 	if c.Teacher != nil {
 		resp.TeacherID = c.TeacherID
 		resp.TeacherName = c.Teacher.FullName
@@ -102,7 +100,6 @@ func ToClassResponse(c models.Class) ClassResponse {
 		resp.TeacherName = "Chưa phân công"
 	}
 
-	// Kiểm tra pointer Semester từ GORM Preload
 	if c.Semester != nil {
 		resp.SemesterName = fmt.Sprintf("%s - Kỳ %d", c.Semester.AcademicYear, c.Semester.Term)
 		resp.IsActive = c.Semester.IsActive

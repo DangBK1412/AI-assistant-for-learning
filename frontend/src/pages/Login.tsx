@@ -23,9 +23,6 @@ const Login: React.FC = () => {
     const success = await login(username, password);
     
     if (success) {
-      // Lưu ý: Kiểm tra user?.role ngay sau khi login thành công
-      // Nếu context chưa kịp cập nhật 'user', bạn có thể cần xử lý trong useEffect 
-      // hoặc trả về data user trực tiếp từ hàm login.
       if (user?.role === 'admin' || user?.role === 'teacher') {
         navigate('/admin');
       } else {
@@ -86,7 +83,6 @@ const Login: React.FC = () => {
           </button>
         </form>
 
-        {/* Phần "Đăng ký ngay" đã được loại bỏ tại đây */}
       </div>
     </div>
   );

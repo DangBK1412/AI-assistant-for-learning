@@ -7,7 +7,6 @@ app = FastAPI(
     version="2.0.0"
 )
 
-# Nhúng các Router đã tách
 app.include_router(chat.router)
 app.include_router(report.router)
 

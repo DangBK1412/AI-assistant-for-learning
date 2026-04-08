@@ -1,6 +1,5 @@
 import api from './api';
 
-// Định nghĩa Path dùng chung
 const FEEDBACK_PATH = '/feedbacks';
 
 export interface AIFeedback {

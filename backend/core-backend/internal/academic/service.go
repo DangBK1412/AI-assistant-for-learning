@@ -38,41 +38,33 @@ func (s *Service) GetClassroomByID(classroomID uint) (*models.Class, error) {
 }
 
 func (s *Service) CreateClassroom(classroom *models.Class) error {
-	// 1. Lấy học kỳ đang Active
 	activeSemester, err := s.repo.GetActiveSemester()
 	if err != nil {
 		return fmt.Errorf("lỗi truy vấn học kỳ: %w", err)
 	}
 
-	// 2. Kiểm tra sự tồn tại của học kỳ
 	if activeSemester == nil {
 		return errors.New("không tìm thấy học kỳ nào đang hoạt động")
 	}
 
-	// 3. Gán SemesterID tự động cho lớp học (QUAN TRỌNG)
 	classroom.SemesterID = activeSemester.ID
 
-	// 4. Kiểm tra thời hạn học kỳ (Dùng UTC để đồng nhất nếu server chạy trên Docker/Cloud)
 	if time.Now().After(activeSemester.EndDate) {
 		return fmt.Errorf("không thể tạo lớp: năm học %s đã kết thúc vào ngày %s",
 			activeSemester.AcademicYear, activeSemester.EndDate.Format("02/01/2006"))
 	}
 
-	// 5. Kiểm tra khối lớp (Middle School: 6-9)
 	if classroom.GradeLevel < 6 || classroom.GradeLevel > 9 {
 		return errors.New("khối lớp phải nằm trong khoảng từ 6 đến 9")
 	}
 
-	// 6. Thực hiện tạo lớp
 	return s.repo.CreateClassroom(classroom)
 }
 
 func (s *Service) CreateSemester(semester *models.Semester) error {
-	// default new semester is active
 	semester.IsActive = true
 
 	if semester.StartDate.IsZero() {
-		// default start date is now
 		semester.StartDate = time.Now()
 	}
 
@@ -140,26 +132,24 @@ func (s *Service) GetCurrentSemester() (*SemesterResponse, error) {
 		return nil, err
 	}
 
-	// Nếu không tìm thấy học kỳ hoạt động (semester là nil)
 	if semester == nil {
 		return nil, fmt.Errorf("không tìm thấy học kỳ đang hoạt động")
 	}
 
-	// Chuyển đổi Model sang DTO
 	resp := ToSemesterResponse(*semester)
 
 	return &resp, nil
 }
 
 func (s *Service) GetClassIDByStudentID(studentID uint) (uint, error) {
-    classID, err := s.repo.GetClassIDByStudentID(studentID)
-    if err != nil {
-        return 0, fmt.Errorf("lỗi khi lấy ID lớp học của học sinh: %w", err)
-    }
-    
-    if classID == 0 {
-        return 0, errors.New("học sinh chưa được phân vào lớp nào trong học kỳ hiện tại")
-    }
+	classID, err := s.repo.GetClassIDByStudentID(studentID)
+	if err != nil {
+		return 0, fmt.Errorf("lỗi khi lấy ID lớp học của học sinh: %w", err)
+	}
 
-    return classID, nil
+	if classID == 0 {
+		return 0, errors.New("học sinh chưa được phân vào lớp nào trong học kỳ hiện tại")
+	}
+
+	return classID, nil
 }

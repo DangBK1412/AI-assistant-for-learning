@@ -67,11 +67,6 @@ export const authService = {
     return res.data;
   },
 
-  /**
-   * Đăng ký học sinh hàng loạt bằng file CSV
-   * @param file Đối tượng File từ input
-   * @param classId ID của lớp học
-   */
   bulkRegisterCSV: async (file: File, classId: number) => {
     const formData = new FormData();
     formData.append("file", file);
@@ -81,16 +76,11 @@ export const authService = {
       headers: {
         "Content-Type": "multipart/form-data",
       },
-      responseType: "blob", // Quan trọng: Để nhận file trả về
+      responseType: "blob",
     });
-    return response.data; // Trả về một Blob
+    return response.data;
   },
 
-  /**
-   * Đăng ký học sinh hàng loạt bằng file Excel
-   * @param file Đối tượng File từ input
-   * @param classId ID của lớp học
-   */
   bulkRegisterExcel: async (file: File, classId: number) => {
     const formData = new FormData();
     formData.append("file", file);
@@ -100,8 +90,8 @@ export const authService = {
       headers: {
         "Content-Type": "multipart/form-data",
       },
-      responseType: "blob", // Quan trọng: Để nhận file trả về
+      responseType: "blob",
     });
-    return response.data; // Trả về một Blob
+    return response.data;
   },
 };

@@ -1,4 +1,3 @@
-// 1. SỬA: Import React để dùng được React.FC
 import React, { useState, useMemo } from 'react'; 
 import { 
   Ban, 

@@ -5,7 +5,7 @@ from datetime import datetime
 class AIMistakeAnalysis(BaseModel):
     mistake_type: str
     message_id: int
-    reason: str # Giải thích tại sao AI coi đó là lỗi
+    reason: str
 
 class AIStudentEvaluation(BaseModel):
     student_id: int

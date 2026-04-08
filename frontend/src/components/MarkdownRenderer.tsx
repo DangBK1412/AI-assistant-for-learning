@@ -17,13 +17,11 @@ const MarkdownRenderer: React.FC<Props> = ({ content }) => {
     // 1. Chỉ gộp dòng nếu dấu $ nằm trơ trọi giữa 2 dòng
     .replace(/\n\s*\$\s*\n/g, ' $ ') 
     
-    // 2. Chuyển đổi ký hiệu chuẩn, nhưng thêm dấu cách để tránh dính chữ
     .replace(/\\\(/g, ' $ ')
     .replace(/\\\)/g, ' $ ')
     .replace(/\\\[/g, '\n\n$$\n')
     .replace(/\\\]/g, '\n$$\n\n')
 
-    // 3. Quan trọng: Đảm bảo Unicode được gộp lại trước khi Render
     .normalize('NFC'); 
 };
 

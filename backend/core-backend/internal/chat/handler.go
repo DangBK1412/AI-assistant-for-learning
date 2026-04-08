@@ -19,11 +19,6 @@ func NewHandler(svc ChatService) *Handler {
 	return &Handler{svc: svc}
 }
 
-// data structure for math request
-type MathRequest struct {
-	Expression string `json:"expression" binding:"required"`
-}
-
 // POST /chat-sessions/:id
 func (h *Handler) SendMessage(c *gin.Context) {
 	sessionIDParam := c.Param("session_id")
@@ -46,11 +41,10 @@ func (h *Handler) SendMessage(c *gin.Context) {
 		return
 	}
 
-	// 1. Thiết lập Header SSE chuẩn
 	c.Writer.Header().Set("Content-Type", "text/event-stream")
 	c.Writer.Header().Set("Cache-Control", "no-cache")
 	c.Writer.Header().Set("Connection", "keep-alive")
-	c.Writer.Header().Set("X-Accel-Buffering", "no") // Quan trọng cho Nginx
+	c.Writer.Header().Set("X-Accel-Buffering", "no")
 
 	dataChan := make(chan string, 30)
 
@@ -102,12 +96,10 @@ func (h *Handler) SendMessage(c *gin.Context) {
 		// 	}
 		// }
 
-		// Logic Chat thường (Gọi qua ProcessMessageWithDetection của Service)
 		h.svc.ProcessMessageWithDetection(uint(sessionID), studentID, input.Content, dataChan, input.IsGenMode)
 
 	}()
 
-	// 2. Streaming Loop (Đồng nhất format cho cả 2 mode)
 	c.Stream(func(w io.Writer) bool {
 		select {
 		case data, ok := <-dataChan:
@@ -130,7 +122,7 @@ func (h *Handler) SendMessage(c *gin.Context) {
 				finalMsg = string(b)
 			}
 
-			// Gửi đúng format SSE: data: <json>\n\n
+			// format SSE: data: <json>\n\n
 			fmt.Fprintf(w, "data: %s\n\n", strings.TrimSpace(finalMsg))
 
 			if flusher, ok := w.(http.Flusher); ok {
@@ -146,7 +138,6 @@ func (h *Handler) SendMessage(c *gin.Context) {
 
 // POST /chat-sessions
 func (h *Handler) CreateSession(c *gin.Context) {
-	// from context
 	val, exists := c.Get("userID")
 	if !exists {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "userID not found in context"})
@@ -206,7 +197,6 @@ func (h *Handler) UploadImage(c *gin.Context) {
 }
 
 func (h *Handler) GetSessionsHandler(c *gin.Context) {
-	// 1. Lấy studentID từ Param (nếu Admin xem) hoặc từ Token (nếu Student xem)
 	studentIDParam := c.Param("student_id")
 	var studentID uint
 
@@ -220,11 +210,9 @@ func (h *Handler) GetSessionsHandler(c *gin.Context) {
 		studentID = val.(uint)
 	}
 
-	// 2. Lấy query params phân trang
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "10"))
 
-	// 3. Gọi Service
 	sessions, total, err := h.svc.GetSessionsByStudent(studentID, page, pageSize)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Không thể lấy danh sách phiên chat"})
@@ -241,7 +229,6 @@ func (h *Handler) GetSessionsHandler(c *gin.Context) {
 	})
 }
 
-// GetChatHistoryHandler - Lấy tin nhắn trong 1 session (hỗ trợ cuộn lên tải thêm)
 func (h *Handler) GetChatHistoryHandler(c *gin.Context) {
 	sessionIDStr := c.Param("session_id")
 	sessionID, _ := strconv.Atoi(sessionIDStr)
@@ -250,7 +237,6 @@ func (h *Handler) GetChatHistoryHandler(c *gin.Context) {
 	lastID, _ := strconv.Atoi(c.Query("last_id"))
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
 
-	// Gọi Service lấy tin nhắn
 	messages, err := h.svc.GetChatHistory(uint(sessionID), uint(lastID), pageSize)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Không thể tải lịch sử tin nhắn"})

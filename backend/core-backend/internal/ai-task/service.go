@@ -38,11 +38,8 @@ func (s *service) GetReportService() report.ReportService {
 }
 
 func (s *service) RequestGenerate(topicID uint, difficulty string) error {
-	// Tên task phải khớp chính xác với @app.task(name="tasks.generate_math_question") ở Python
 	taskName := "tasks.generate_math_question"
 
-	// Đẩy task vào hàng đợi thông qua gocelery
-	// Delay nhận các đối số tương ứng với *args của Python
 	_, err := s.celeryClient.Delay(taskName, topicID, difficulty)
 	if err != nil {
 		log.Printf("Failed to push task to Celery: %v", err)

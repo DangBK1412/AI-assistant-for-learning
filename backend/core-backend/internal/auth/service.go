@@ -16,7 +16,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// for unit test
 type AuthService interface {
 	getUserByID(userID uint) (*models.User, error)
 	CreateAccount(creatorRole string, input RegisterRequest) (*models.User, error)
@@ -164,7 +163,7 @@ func (s *Service) ProcessBulkToCSV(file io.Reader, classID uint, creatorRole str
 		}
 
 		email := strings.TrimSpace(row[0])
-		fullname := strings.TrimSpace(row[1]) // Lấy cột thứ 2 làm Fullname
+		fullname := strings.TrimSpace(row[1])
 
 		if email == "" {
 			continue
@@ -173,10 +172,10 @@ func (s *Service) ProcessBulkToCSV(file io.Reader, classID uint, creatorRole str
 		students = append(students, &models.User{
 			Username:     strings.Split(email, "@")[0],
 			Email:        email,
-			FullName:     fullname, // Sử dụng giá trị từ file CSV
+			FullName:     fullname,
 			Role:         "student",
 			PasswordHash: string(hashed),
-			IsActive:     true, // Đảm bảo tài khoản mới luôn active
+			IsActive:     true,
 		})
 	}
 
@@ -227,13 +226,12 @@ func (s *Service) ProcessBulkToExcel(file io.Reader, classID uint, creatorRole s
 	var students []*models.User
 
 	for i, row := range rows {
-		// Bỏ qua header và kiểm tra số cột
 		if i == 0 || len(row) < 2 {
 			continue
 		}
 
 		email := strings.TrimSpace(row[0])
-		fullname := strings.TrimSpace(row[1]) // Lấy cột thứ 2 làm Fullname
+		fullname := strings.TrimSpace(row[1])
 
 		if email == "" {
 			continue
@@ -242,7 +240,7 @@ func (s *Service) ProcessBulkToExcel(file io.Reader, classID uint, creatorRole s
 		students = append(students, &models.User{
 			Username:     strings.Split(email, "@")[0],
 			Email:        email,
-			FullName:     fullname, // Sử dụng giá trị từ file Excel
+			FullName:     fullname,
 			Role:         "student",
 			PasswordHash: string(hashed),
 			IsActive:     true,
@@ -340,7 +338,6 @@ func (s *Service) generateResultExcel(rows [][]string) (*bytes.Buffer, error) {
 }
 
 func (s *Service) GetAllUsers(page, pageSize int) ([]UserResponse, int64, error) {
-	// 1. Gọi Repository để lấy dữ liệu thô từ DB
 	users, total, err := s.repo.GetUsersByRole("", page, pageSize)
 	if err != nil {
 		return nil, 0, err
@@ -388,6 +385,5 @@ func (s *Service) ToggleUserActive(userID uint) error {
 	}
 
 	newStatus := !user.IsActive
-	// Gọi repo với 2 tham số đúng như implementation bên dưới
 	return s.repo.ToggleUserStatus(userID, newStatus)
 }

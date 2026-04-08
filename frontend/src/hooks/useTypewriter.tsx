@@ -4,7 +4,6 @@ export const useTypewriter = (text: string, speed: number = 10, active: boolean 
   const [displayedText, setDisplayedText] = useState('');
 
   useEffect(() => {
-    // Nếu không kích hoạt hiệu ứng (tin nhắn cũ), hiển thị toàn bộ text ngay lập tức
     if (!active) {
       setDisplayedText(text);
       return;

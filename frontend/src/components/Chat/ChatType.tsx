@@ -14,7 +14,7 @@ type StepItem = {
 export interface Message {
     id: number;
     sender: 'user' | 'bot';
-    timestamp?: Date; // Thêm thời gian cho mỗi tin nhắn
+    timestamp?: Date;
     text?: string;
     imageUrl?: string;
     isOptimistic?: boolean;
@@ -23,7 +23,7 @@ export interface Message {
     quizData?: {
         question: string;
         options: string[];
-        correctAnswer: number; // Nên bắt buộc để logic hiển thị màu sắc hoạt động
+        correctAnswer: number;
         explanation?: string;
     };
 }

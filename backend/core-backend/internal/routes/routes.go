@@ -105,7 +105,6 @@ func registerAuthRoutes(routeGroup *gin.RouterGroup, service auth.AuthService) {
 func registerChatRoutes(routeGroup *gin.RouterGroup, svc chat.ChatService) {
 	handler := chat.NewHandler(svc)
 
-	// Group chính cho Chat
 	chatGroup := routeGroup.Group("/chat-sessions")
 	chatGroup.Use(AuthMiddleware())
 
@@ -116,7 +115,6 @@ func registerChatRoutes(routeGroup *gin.RouterGroup, svc chat.ChatService) {
 
 		chatGroup.POST("/:session_id/messages", handler.SendMessage)
 
-		// Hỗ trợ query param ?last_id=...&page_size=20 để scroll up
 		chatGroup.GET("/:session_id/messages", handler.GetChatHistoryHandler)
 
 		chatGroup.POST("/upload-image", handler.UploadImage)
@@ -125,7 +123,6 @@ func registerChatRoutes(routeGroup *gin.RouterGroup, svc chat.ChatService) {
 
 	admin := chatGroup.Use(RoleMiddleware("admin", "teacher"))
 	{
-		// Path: /chat-sessions/students/123/sessions
 		admin.GET("/students/:student_id/sessions", handler.GetSessionsHandler)
 	}
 }
@@ -175,19 +172,15 @@ func registerAITaskRoutes(routeGroup *gin.RouterGroup, service aitask.AITasksSer
 	handler := aitask.NewHandler(service)
 	ai := routeGroup.Group("/ai")
 
-	// --- CÁC ROUTE CÔNG KHAI / NỘI BỘ (Cho Celery Worker) ---
-	// Đưa topic-context ra ngoài để Celery gọi được mà không cần Token
 	ai.GET("/topic-context/:id", handler.GetTopicContext)
 	ai.POST("/callback-save", handler.AICallbackSave)
 
-	// --- CÁC ROUTE BẢO VỆ (Cho Admin/Teacher UI) ---
 	ai_protected := ai.Group("/")
 	ai_protected.Use(
 		AuthMiddleware(),
 		RoleMiddleware(models.RoleAdmin, models.RoleTeacher),
 	)
 	{
-		// Giữ lại các route cần đăng nhập trên giao diện web
 		ai_protected.POST("/trigger-generate", handler.TriggerGenerate)
 	}
 }
@@ -221,7 +214,7 @@ func registerFeedbackRoutes(routeGroup *gin.RouterGroup, service feedback.Feedba
 		}
 	}
 
-	msgFeedbacks := routeGroup.Group("/messages/:id/feedbacks") // get feedbacks for a specific message
+	msgFeedbacks := routeGroup.Group("/messages/:id/feedbacks")
 	msgFeedbacks.Use(RoleMiddleware(models.RoleAdmin))
 	{
 		msgFeedbacks.GET("", handler.GetMessageFeedbacks)

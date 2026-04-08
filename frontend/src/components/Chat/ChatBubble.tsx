@@ -9,7 +9,6 @@ interface ChatBubbleProps {
     msg: Message;
     onFeedback?: (messageId: number, type: 'up' | 'down', comment?: string) => void;
     onImageClick?: (url: string) => void;
-    // Cập nhật: onQuizAnswer có thể undefined nếu không dùng quiz mode cũ
     onQuizAnswer?: (isCorrect: boolean) => void; 
     isLoading?: boolean;
 }
@@ -140,7 +139,6 @@ const ChatBubble: React.FC<ChatBubbleProps> = ({ msg, onFeedback, onImageClick, 
                             </div>
                         )}
 
-                        {/* RENDER QUIZ (Nếu Backend trả về dạng trắc nghiệm thực tế) */}
                         {msg.quizData && !msg.isStreaming && (
                             <div className="mt-4 space-y-2 border-t border-gray-100 pt-4">
                                 <p className="font-bold text-sm text-gray-700 mb-3">Câu hỏi trắc nghiệm:</p>

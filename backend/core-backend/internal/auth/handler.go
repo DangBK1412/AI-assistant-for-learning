@@ -113,7 +113,7 @@ func (h *Handler) BulkRegisterExcel(c *gin.Context) {
 	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%s", fileName))
 	c.Header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 	c.Header("Content-Transfer-Encoding", "binary")
-	c.Header("Content-Length", fmt.Sprintf("%d", buf.Len())) // Thêm dòng này
+	c.Header("Content-Length", fmt.Sprintf("%d", buf.Len()))
 	c.Header("Cache-Control", "no-cache")
 
 	c.Data(200, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buf.Bytes())
@@ -199,8 +199,6 @@ func (h *Handler) UpdatePassword(c *gin.Context) {
 
 // POST /auth/logout
 func (h *Handler) Logout(c *gin.Context) {
-	// Để xóa cookie, ta đặt MaxAge = -1
-	// Các tham số khác (path, domain, httpOnly) PHẢI khớp với lúc Login
 	c.SetCookie("token", "", -1, "/", "localhost", false, true)
 
 	c.JSON(http.StatusOK, gin.H{
@@ -263,7 +261,6 @@ func (h *Handler) GetAllStudents(c *gin.Context) {
 
 // PATCH /auth/users/:id/toggle-active
 func (h *Handler) ToggleUserActive(c *gin.Context) {
-	// 1. Lấy userID từ tham số truyền vào trên URL
 	idParam := c.Param("id")
 	userID, err := strconv.ParseUint(idParam, 10, 32)
 	if err != nil {
@@ -271,7 +268,6 @@ func (h *Handler) ToggleUserActive(c *gin.Context) {
 		return
 	}
 
-	// 2. Kiểm tra quyền hạn (Chỉ Admin mới có quyền toggle trạng thái tài khoản)
 	val, _ := c.Get("role")
 	role := val.(string)
 	if role != "admin" {
@@ -279,7 +275,6 @@ func (h *Handler) ToggleUserActive(c *gin.Context) {
 		return
 	}
 
-	// 3. Gọi Service để xử lý logic đảo ngược trạng thái is_active
 	err = h.svc.ToggleUserActive(uint(userID))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Không thể cập nhật trạng thái: " + err.Error()})

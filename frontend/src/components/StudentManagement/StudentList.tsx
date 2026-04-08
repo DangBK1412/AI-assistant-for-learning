@@ -268,7 +268,7 @@ const StudentList: React.FC<StudentListProps> = ({ classId, className, onSelectS
         isOpen={isAddModalOpen} 
         onClose={() => {
           setIsAddModalOpen(false);
-          fetchStudents(); // Refresh lại sau khi upload thành công
+          fetchStudents();
         }} 
         classId={classId}
         className={className}

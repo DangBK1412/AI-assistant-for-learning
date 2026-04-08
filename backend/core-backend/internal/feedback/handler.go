@@ -17,7 +17,6 @@ func NewHandler(svc FeedbackService) *Handler {
 }
 
 // POST /feedbacks
-// Gửi feedback mới cho một tin nhắn AI
 func (h *Handler) SubmitFeedback(c *gin.Context) {
 	var input CreateFeedbackDTO
 	if err := c.ShouldBindJSON(&input); err != nil {
@@ -25,7 +24,6 @@ func (h *Handler) SubmitFeedback(c *gin.Context) {
 		return
 	}
 
-	// Lấy UserID từ context (đã qua middleware Auth)
 	val, exists := c.Get("userID")
 	var userID *uint
 	if exists {
@@ -50,7 +48,6 @@ func (h *Handler) SubmitFeedback(c *gin.Context) {
 }
 
 // GET /feedbacks/:id
-// Lấy chi tiết một feedback
 func (h *Handler) GetFeedback(c *gin.Context) {
 	idParam := c.Param("id")
 	id, err := strconv.Atoi(idParam)
@@ -69,7 +66,6 @@ func (h *Handler) GetFeedback(c *gin.Context) {
 }
 
 // PATCH /feedbacks/:id/review
-// (Admin/Teacher) Review và cập nhật trạng thái feedback
 func (h *Handler) ReviewFeedback(c *gin.Context) {
 	idParam := c.Param("id")
 	id, err := strconv.Atoi(idParam)
@@ -84,7 +80,6 @@ func (h *Handler) ReviewFeedback(c *gin.Context) {
 		return
 	}
 
-	// Lấy ID người review từ context
 	val, _ := c.Get("userID")
 	reviewerID := val.(uint)
 
@@ -97,7 +92,6 @@ func (h *Handler) ReviewFeedback(c *gin.Context) {
 }
 
 // GET /messages/:id/feedbacks
-// Lấy danh sách feedback của một tin nhắn cụ thể
 func (h *Handler) GetMessageFeedbacks(c *gin.Context) {
 	msgIDParam := c.Param("id")
 	msgID, err := strconv.Atoi(msgIDParam)
@@ -117,19 +111,16 @@ func (h *Handler) GetMessageFeedbacks(c *gin.Context) {
 
 // GET /feedbacks?page=1&pageSize=10&status=pending
 func (h *Handler) GetAllFeedbacks(c *gin.Context) {
-	// 1. Lấy và parse các tham số phân trang
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "10"))
-	status := c.Query("status") // Ví dụ: "pending", "applied"
+	status := c.Query("status") // ex: "pending", "applied"
 
-	// 2. Gọi service
 	feedbacks, total, err := h.svc.GetFeedbacks(page, pageSize, status)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Lỗi lấy danh sách feedback"})
 		return
 	}
 
-	// 3. Trả về format chuẩn phân trang
 	c.JSON(http.StatusOK, gin.H{
 		"data": feedbacks,
 		"pagination": gin.H{

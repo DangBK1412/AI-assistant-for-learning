@@ -82,12 +82,10 @@ func (r *Repository) GetMistakeStats(topicID, classID uint) ([]MistakeStat, erro
 func (r *Repository) GetStudentProgressList(classID *uint, topicID *uint) ([]models.StudentProgress, error) {
 	var scopes []func(*gorm.DB) *gorm.DB
 
-	// 1. Base Scope
 	scopes = append(scopes, func(db *gorm.DB) *gorm.DB {
 		return db.Preload("Student")
 	})
 
-	// 2. Filter Class - Sử dụng logic JOIN của bạn
 	if classID != nil && *classID > 0 {
 		scopes = append(scopes, func(db *gorm.DB) *gorm.DB {
 			return db.Joins("JOIN class_enrollments ON class_enrollments.student_id = student_progress.student_id").
@@ -95,19 +93,16 @@ func (r *Repository) GetStudentProgressList(classID *uint, topicID *uint) ([]mod
 		})
 	}
 
-	// 3. Filter Topic
 	if topicID != nil && *topicID > 0 {
 		scopes = append(scopes, func(db *gorm.DB) *gorm.DB {
 			return db.Where("student_progress.topic_id = ?", *topicID)
 		})
 	}
 
-	// 4. Order
 	scopes = append(scopes, func(db *gorm.DB) *gorm.DB {
 		return db.Preload("Student").Order("mastery_score DESC")
 	})
 
-	// Sử dụng FindWithScopes từ BaseRepository
 	data, _, err := r.StudentProgress.GetWithScopes(0, 0, scopes...)
 
 	return data, err
@@ -126,28 +121,23 @@ func (r *Repository) GetHardestTopics(classID *uint, gradeLevel *uint, limit int
 			Joins("JOIN topics ON topics.id = mistake_logs.topic_id")
 	})
 
-	// 2. Filter: Class ID (lọc trong mistake_logs)
 	if classID != nil && *classID > 0 {
 		scopes = append(scopes, func(db *gorm.DB) *gorm.DB {
 			return db.Where("mistake_logs.class_id = ?", *classID)
 		})
 	}
 
-	// 3. Filter: Grade Level (lọc qua bảng topics)
 	if gradeLevel != nil && *gradeLevel > 0 {
 		scopes = append(scopes, func(db *gorm.DB) *gorm.DB {
 			return db.Where("topics.grade_level = ?", *gradeLevel)
 		})
 	}
 
-	// 4. Group & Order
 	scopes = append(scopes, func(db *gorm.DB) *gorm.DB {
 		return db.Group("mistake_logs.topic_id, topics.topic_name, topics.grade_level").
 			Order("total_mistake DESC")
 	})
 
-	// 5. Thực thi qua BaseRepository (MistakeLogs)
-	// Sử dụng Scan để map kết quả Aggregate vào struct kết quả
 	query := r.db.Model(&models.MistakeLog{}).Scopes(scopes...)
 
 	// Lưu ý: GetWithScopes thường trả về []T (MistakeLog), nhưng ở đây ta cần Aggregate data
@@ -157,13 +147,11 @@ func (r *Repository) GetHardestTopics(classID *uint, gradeLevel *uint, limit int
 		return nil, err
 	}
 
-	// 6. Lấy Top Mistake Type cho từng topic trong kết quả
 	for i := range results {
 		var topType string
 		r.db.Table("mistake_logs").
 			Select("mistake_type").
 			Where("topic_id = ?", results[i].TopicID).
-			// Nếu có filter class/grade ở trên thì cũng nên áp dụng ở đây để đồng nhất
 			Scopes(func(db *gorm.DB) *gorm.DB {
 				if classID != nil && *classID > 0 {
 					return db.Where("class_id = ?", *classID)

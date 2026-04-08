@@ -25,7 +25,6 @@ type AcademicRepository interface {
 	AssignStudentToClass(studentID uint, classID uint) error
 	AssignStudentsToClassBulk(enrollments []models.ClassEnrollment) error
 
-	// WithTransaction(fn func(tx *gorm.DB) error) error
 	NewWithDB(tx *gorm.DB) *Repository
 }
 
@@ -74,7 +73,6 @@ func (r *Repository) CreateSemester(semester *models.Semester) error {
 			return fmt.Errorf("lỗi khi hủy kích hoạt học kỳ cũ: %w", err)
 		}
 
-		// Bước 2: Tạo học kỳ mới (đã được Service set IsActive = true)
 		if err := tx.Create(semester).Error; err != nil {
 			return fmt.Errorf("lỗi khi tạo học kỳ mới: %w", err)
 		}
@@ -86,7 +84,6 @@ func (r *Repository) CreateSemester(semester *models.Semester) error {
 func (r *Repository) AssignStudentToClass(studentID uint, classID uint) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
 		var count int64
-		// Kiểm tra tồn tại sử dụng tx của transaction
 		err := tx.Model(&models.ClassEnrollment{}).
 			Where("student_id = ? AND class_id = ?", studentID, classID).
 			Count(&count).Error
@@ -122,7 +119,7 @@ func (r *Repository) GetStudentGradeByID(studentID uint) (uint, error) {
 		Joins("JOIN semesters ON semesters.id = classes.semester_id").
 		Where("class_enrollments.student_id = ?", studentID).
 		Where("semesters.is_active = ?", true).
-		Order("class_enrollments.enrolled_at DESC"). // Lấy bản ghi mới nhất nếu có nhiều
+		Order("class_enrollments.enrolled_at DESC").
 		Limit(1).
 		Scan(&gradeLevel).Error
 
@@ -144,7 +141,6 @@ func FilterByTeacherAndSemester(teacherID uint, semesterID uint) func(db *gorm.D
 }
 
 func (r *Repository) GetClassesByTeacher(teacherID uint, page, pageSize int, semesterID uint) ([]models.Class, int64, error) {
-	// Sử dụng GetWithScopes từ BaseRepository để tận dụng logic phân trang và đếm tổng bản ghi
 	return r.Classes.GetWithScopes(
 		page,
 		pageSize,
@@ -155,9 +151,7 @@ func (r *Repository) GetClassesByTeacher(teacherID uint, page, pageSize int, sem
 func FilterByClassID(classID uint) func(db *gorm.DB) *gorm.DB {
 	return func(db *gorm.DB) *gorm.DB {
 		return db.Model(&models.User{}).
-			// Join thông qua bảng trung gian ClassEnrollment
 			Joins("JOIN class_enrollments ON class_enrollments.student_id = users.id").
-			// Lọc theo ClassID
 			Where("class_enrollments.class_id = ?", classID)
 	}
 }
@@ -190,22 +184,21 @@ func (r *Repository) GetActiveSemester() (*models.Semester, error) {
 }
 
 func (r *Repository) GetClassIDByStudentID(studentID uint) (uint, error) {
-    var classID uint
+	var classID uint
 
-    // Truy vấn lấy ClassID từ bảng enrollments gắn với học kỳ đang Active
-    err := r.db.Table("class_enrollments").
-        Select("class_enrollments.class_id").
-        Joins("JOIN classes ON classes.id = class_enrollments.class_id").
-        Joins("JOIN semesters ON semesters.id = classes.semester_id").
-        Where("class_enrollments.student_id = ?", studentID).
-        Where("semesters.is_active = ?", true).
-        Order("class_enrollments.enrolled_at DESC").
-        Limit(1).
-        Scan(&classID).Error
+	err := r.db.Table("class_enrollments").
+		Select("class_enrollments.class_id").
+		Joins("JOIN classes ON classes.id = class_enrollments.class_id").
+		Joins("JOIN semesters ON semesters.id = classes.semester_id").
+		Where("class_enrollments.student_id = ?", studentID).
+		Where("semesters.is_active = ?", true).
+		Order("class_enrollments.enrolled_at DESC").
+		Limit(1).
+		Scan(&classID).Error
 
-    if err != nil {
-        return 0, err
-    }
+	if err != nil {
+		return 0, err
+	}
 
-    return classID, nil
+	return classID, nil
 }

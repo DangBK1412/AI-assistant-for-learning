@@ -25,7 +25,6 @@ const Lessons: React.FC = () => {
   const isStudent = user?.role === 'student';
   const canUpload = user?.role === 'admin' || user?.role === 'teacher';
 
-  // --- States ---
   const [viewingFile, setViewingFile] = useState<{
     url: string;
     title: string;

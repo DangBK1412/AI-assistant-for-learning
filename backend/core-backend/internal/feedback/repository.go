@@ -32,7 +32,6 @@ func (r *Repository) Create(fb *models.AIFeedback) error {
 }
 
 func (r *Repository) GetByID(id uint) (*models.AIFeedback, error) {
-	// Sử dụng db trực tiếp để Preload thông tin Message hoặc User nếu cần
 	var fb models.AIFeedback
 	err := r.db.Preload("Message").Preload("User").First(&fb, id).Error
 	return &fb, err
@@ -55,18 +54,15 @@ func (r *Repository) ListByMessageID(messageID uint) ([]models.AIFeedback, error
 func (r *Repository) ListFeedbacks(page, pageSize int, status string) ([]models.AIFeedback, int64, error) {
 	var scopes []func(*gorm.DB) *gorm.DB
 
-	// Thêm scope lọc theo status nếu có truyền vào
 	if status != "" {
 		scopes = append(scopes, func(db *gorm.DB) *gorm.DB {
 			return db.Where("review_status = ?", status)
 		})
 	}
 
-	// Thêm scope để luôn load kèm Message và User để Admin dễ theo dõi
 	scopes = append(scopes, func(db *gorm.DB) *gorm.DB {
 		return db.Preload("Message").Preload("User")
 	})
 
-	// Sử dụng GetWithScopes của BaseRepository
 	return r.baseRepo.GetWithScopes(page, pageSize, scopes...)
 }

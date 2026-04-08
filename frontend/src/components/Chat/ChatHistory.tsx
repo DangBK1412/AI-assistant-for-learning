@@ -103,7 +103,6 @@ const ChatHistory: React.FC<ChatHistoryProps> = ({ studentId }) => {
         {studentId ? "Lịch sử học tập" : "Lịch sử hội thoại"}
       </h3>
       
-      {/* Danh sách Sessions */}
       <div className="space-y-3 overflow-y-auto max-h-[400px] pr-2 custom-scrollbar">
         {sessions.map(chat => (
           <div 
@@ -162,7 +161,6 @@ const ChatHistory: React.FC<ChatHistoryProps> = ({ studentId }) => {
                       {msg.sender_role === 'user' ? 'Học sinh' : 'EduAI'}
                     </div>
                     
-                    {/* 2. Sử dụng MarkdownRenderer tại đây */}
                     <MarkdownRenderer content={msg.content} />
                     
                   </div>

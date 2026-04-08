@@ -5,7 +5,6 @@ import {
 } from 'lucide-react';
 
 export const getFileIcon = (fileName: string | undefined | null) => {
-    // 1. Kiểm tra nếu fileName không tồn tại
     if (!fileName || typeof fileName !== 'string') {
         return {
             icon: <FileIconDefault size={24} />,
@@ -15,7 +14,6 @@ export const getFileIcon = (fileName: string | undefined | null) => {
         };
     }
 
-    // 2. Nếu có fileName, tiến hành split an toàn
     const extension = fileName.split('.').pop()?.toLowerCase();
 
     switch (extension) {

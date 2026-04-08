@@ -7,7 +7,6 @@ import psycopg
 
 def search_context(query, doc_id=None, limit=5):
     model = get_model()
-    # 1. Chuyển câu hỏi của học sinh thành Vector
     query_embedding = model.encode(query).tolist()
     
     db_url = os.getenv("VECTOR_DB_URL")

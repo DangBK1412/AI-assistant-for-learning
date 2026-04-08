@@ -11,8 +11,6 @@ interface StudentDetailViewProps {
 }
 
 /**
- * Hàm Helper lấy chữ cái viết tắt của tên học sinh.
- * Lấy 2 chữ cái đầu tiên của từ cuối cùng trong tên đầy đủ.
  * Ex: "Nguyễn Văn An" -> "AN" -> lấy "A"
  */
 const getInitials = (name: string): string => {
@@ -39,10 +37,8 @@ const StudentDetailView: React.FC<StudentDetailViewProps> = ({ studentId, full_n
       </button>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Cột trái: Thông tin cá nhân & Chat */}
         <div className="lg:col-span-1 space-y-6">
           <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 flex flex-col items-center">
-            {/* AVATAR DẠNG CHỮ CÁI VIẾT TẮT */}
             <div className="w-24 h-24 bg-gradient-to-br from-indigo-100 to-indigo-200 rounded-full mb-5 flex items-center justify-center text-4xl font-extrabold text-indigo-700 shadow-inner border-2 border-white">
               {initials}
             </div>
@@ -59,7 +55,6 @@ const StudentDetailView: React.FC<StudentDetailViewProps> = ({ studentId, full_n
           <ChatHistory studentId={studentId} />
         </div>
 
-        {/* Cột phải: Biểu đồ & AI Insight */}
         <div className="lg:col-span-2 space-y-6">
           <StudentProgressChart />
           

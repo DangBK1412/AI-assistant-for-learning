@@ -52,7 +52,6 @@ func (h *Handler) GetHardestTopics(c *gin.Context) {
 	var classIDPtr *uint
 	var gradeLevelPtr *uint
 
-	// Parse Class ID
 	if cid := c.Query("class_id"); cid != "" {
 		val, err := strconv.ParseUint(cid, 10, 32)
 		if err == nil {
@@ -61,7 +60,6 @@ func (h *Handler) GetHardestTopics(c *gin.Context) {
 		}
 	}
 
-	// Parse Grade Level
 	if gl := c.Query("grade_level"); gl != "" {
 		val, err := strconv.ParseUint(gl, 10, 32)
 		if err == nil {

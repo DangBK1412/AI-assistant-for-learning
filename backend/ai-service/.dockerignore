@@ -39,3 +39,4 @@ dist/
 Dockerfile
 .dockerignore
 docker-compose*
+!start.sh

@@ -26,7 +26,6 @@ func (s *Service) SubmitFeedback(fb *models.AIFeedback) error {
 	if fb.MessageID == 0 {
 		return errors.New("message_id is required")
 	}
-	// Mặc định status là pending khi mới tạo
 	fb.ReviewStatus = "pending"
 	return s.repo.Create(fb)
 }
@@ -53,6 +52,5 @@ func (s *Service) GetMessageFeedbacks(messageID uint) ([]models.AIFeedback, erro
 }
 
 func (s *Service) GetFeedbacks(page, pageSize int, status string) ([]models.AIFeedback, int64, error) {
-	// có thể thêm logic kiểm tra status hợp lệ ở đây (pending, reviewed...)
 	return s.repo.ListFeedbacks(page, pageSize, status)
 }

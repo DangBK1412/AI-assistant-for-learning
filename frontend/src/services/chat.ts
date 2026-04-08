@@ -26,7 +26,7 @@ export interface Message {
   session_id: number;
   sender_role: 'user' | 'assistant';
   content: string;
-  reasoning_steps?: StepItem[]; // datatypes.JSON từ Go map về array
+  reasoning_steps?: StepItem[]; // datatypes.JSON từ Go map back to array
   created_at: string;
   updated_at: string;
 }
@@ -62,11 +62,10 @@ export const chatService = {
     const response = await api.get<PaginatedResponse<ChatSession>>('/chat-sessions', {
       params: { page, page_size: pageSize }
     });
-    return response.data; // Backend trả về { data: [], pagination: {} }
+    return response.data; // Backend return { data: [], pagination: {} }
   },
 
   getSessionsByStudent: async (studentId: number, page = 1, pageSize = 10): Promise<PaginatedResponse<ChatSession>> => {
-    // Đường dẫn này phải khớp với route định nghĩa trong Go (ví dụ: /chat-sessions/student/:student_id)
     const response = await api.get<PaginatedResponse<ChatSession>>(`/chat-sessions/students/${studentId}/sessions`, {
       params: { page, page_size: pageSize }
     });
@@ -80,7 +79,7 @@ export const chatService = {
         page_size: pageSize
       }
     });
-    return response.data; // Backend trả về { data: [], has_more: bool }
+    return response.data; // Backend return { data: [], has_more: bool }
   },
 
   createSession: async (classId?: number, title?: string): Promise<ChatSession> => {
@@ -88,7 +87,7 @@ export const chatService = {
       class_id: classId,
       title: title || "Cuộc hội thoại mới"
     });
-    return response.data; // Backend trả về trực tiếp Object Session
+    return response.data; // backend return Object Session
   },
 
   sendMessageStream: async (
@@ -127,7 +126,6 @@ export const chatService = {
         const { value, done } = await reader.read();
 
         if (done) {
-          // Xử lý nốt phần còn sót lại cuối cùng trước khi đóng stream
           const finalChunk = decoder.decode();
           const finalCombined = leftover + finalChunk;
           if (finalCombined.trim().startsWith('data: ')) {
@@ -142,12 +140,9 @@ export const chatService = {
           break;
         }
 
-        // Giải mã chunk byte hiện tại
-        // {stream: true} cực kỳ quan trọng để xử lý các ký tự Unicode bị cắt đôi
         const chunk = decoder.decode(value, { stream: true });
         const lines = (leftover + chunk).split('\n');
 
-        // Dòng cuối cùng có thể chưa hoàn chỉnh, giữ lại để nối với chunk sau
         leftover = lines.pop() || "";
 
         for (const line of lines) {
@@ -156,14 +151,12 @@ export const chatService = {
 
           const dataContent = trimmedLine.replace('data: ', '').trim();
 
-          // Kiểm tra tín hiệu kết thúc
           if (dataContent === '[DONE]') {
             onDone();
             return;
           }
 
           try {
-            // Parse JSON để lấy content (tự động giải mã Unicode \uXXXX)
             const json = JSON.parse(dataContent);
             if (json.content) {
               onChunk(json.content);
@@ -180,7 +173,6 @@ export const chatService = {
     }
   },
 
-  // 5. Gửi ảnh (POST /chat-sessions/upload-image)
   uploadMathImage: async (file: File): Promise<ChatResponse> => {
     const formData = new FormData();
     formData.append('image', file);
@@ -190,7 +182,6 @@ export const chatService = {
     return response.data;
   },
 
-  // 6. Giải toán Mock (POST /chat-sessions/solve) - Tương ứng SolveMock trong Go
   solveMathText: async (message: string): Promise<ChatResponse> => {
     const response = await api.post<ChatResponse>('/chat-sessions/solve', {
       message: message

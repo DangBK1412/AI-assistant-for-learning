@@ -24,7 +24,6 @@ func (h *Handler) GetTopicContext(c *gin.Context) {
 
 	context, err := h.service.GetReportService().GetTopicContext(idStr)
 	if err != nil {
-		// Nếu không tìm thấy topic, trả về 404 để Python không sinh câu hỏi sai
 		c.JSON(http.StatusNotFound, gin.H{"error": "Topic not found"})
 		return
 	}
@@ -68,19 +67,16 @@ func (h *Handler) AICallbackSave(c *gin.Context) {
 
 	// Chạy Transaction
 	err := chatRepo.WithTransaction(func(txRepo chat.ChatRepository) error {
-		// Định nghĩa interface nội bộ để sử dụng hàm Create của GORM
 		type GenericRepo interface {
 			Create(value interface{}) error
 			SaveMessage(m *models.Message) error
 		}
 
-		// Ép kiểu an toàn để tránh Panic
 		gRepo, ok := txRepo.(GenericRepo)
 		if !ok {
 			return fmt.Errorf("repository implementation does not support GenericRepo operations")
 		}
 
-		// 1. LƯU TIN NHẮN USER (Yêu cầu của học sinh)
 		userMsg := models.Message{
 			SessionID:  payload.SessionID,
 			SenderRole: "user",
@@ -90,7 +86,6 @@ func (h *Handler) AICallbackSave(c *gin.Context) {
 			return fmt.Errorf("lưu tin nhắn user thất bại: %w", err)
 		}
 
-		// 2. LƯU CÂU HỎI VÀO NGÂN HÀNG
 		question := models.Question{
 			TopicID:    payload.TopicID,
 			Content:    payload.Content,
@@ -101,7 +96,6 @@ func (h *Handler) AICallbackSave(c *gin.Context) {
 			return fmt.Errorf("lưu câu hỏi thất bại: %w", err)
 		}
 
-		// 3. LƯU TIN NHẮN ASSISTANT (Đề bài hiển thị)
 		aiMsg := models.Message{
 			SessionID:  payload.SessionID,
 			SenderRole: "assistant",
@@ -117,13 +111,11 @@ func (h *Handler) AICallbackSave(c *gin.Context) {
 	})
 
 	if err != nil {
-		// Log lỗi chi tiết để debug
 		fmt.Printf("[AICallbackSave Error]: %v\n", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Không thể hoàn tất lưu trữ bài tập"})
 		return
 	}
 
-	// 4. THÔNG BÁO REAL-TIME
 	if chatSvc.GetHub() != nil {
 		notifyMsg := models.Message{
 			ID:         newMsgID,

@@ -2,13 +2,13 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import {
   Send, Image as ImageIcon, Bot, Plus, Search,
   MessageSquare, PanelLeftClose, PanelLeftOpen,
-  Brain, // Mở lại icon Brain cho chế độ luyện tập
+  Brain,
 } from 'lucide-react';
 
 import { type ChatSession, type Message } from '../components/Chat/ChatType';
 import ChatBubble from '../components/Chat/ChatBubble';
 import { chatService, type ChatResponse } from '../services/chat';
-// import { aiTaskService } from '../services/aiTask'; // Import thêm AI Task Service
+// import { aiTaskService } from '../services/aiTask';
 import { useAuth } from '../context/AuthContext';
 import { academicService } from '../services/academic';
 
@@ -99,7 +99,6 @@ const ChatInterface: React.FC = () => {
     if (window.innerWidth < 768) setIsSidebarOpen(false);
   };
 
-  // CHỨC NĂNG MỚI: Kích hoạt chế độ luyện tập (Gen Mode)
   const handleStartPractice = async () => {
     if (!currentSessionId || isTyping) return;
 
@@ -107,7 +106,6 @@ const ChatInterface: React.FC = () => {
     setIsTyping(true);
     streamingTextRef.current = "";
 
-    // Thêm tin nhắn chờ vào UI
     setMessages(prev => [...prev, {
       id: botMsgId,
       sender: 'bot',
@@ -117,11 +115,11 @@ const ChatInterface: React.FC = () => {
     }]);
 
     try {
-      // Gọi stream với isGenMode = true
+      // Call stream with gen_mdode = true
       await chatService.sendMessageStream(
         Number(currentSessionId),
         "Hãy tạo cho em một bài tập toán.",
-        true, // BẬT CỜ GEN MODE
+        true, // flag gen-mode
         (chunk) => {
           streamingTextRef.current += chunk;
           setMessages(prev => prev.map(m => m.id === botMsgId ? { ...m, text: streamingTextRef.current } : m));
@@ -160,7 +158,7 @@ const ChatInterface: React.FC = () => {
       await chatService.sendMessageStream(
         Number(currentSessionId),
         textToSend,
-        false, // Chat thường
+        false, // Normal chat mode
         (rawChunk) => {
           streamingTextRef.current += rawChunk;
           setMessages(prev => prev.map(m => m.id === botMsgId ? { ...m, text: streamingTextRef.current } : m));
