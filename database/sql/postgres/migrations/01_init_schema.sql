@@ -155,6 +155,7 @@ CREATE TABLE mistake_logs (
     class_id INTEGER REFERENCES classes(id) ON DELETE SET NULL,
     topic_id INTEGER REFERENCES topics(id) ON DELETE SET NULL,
     mistake_type VARCHAR(100), -- Loại lỗi (Logic, Tính toán, Kiến thức...)
+    metadata JSONB,          -- Thông tin chi tiết về lỗi (có thể là câu trả lời sai, bước giải sai...)
     message_id INTEGER REFERENCES messages(id) ON DELETE SET NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );

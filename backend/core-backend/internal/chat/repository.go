@@ -21,6 +21,7 @@ type ChatRepository interface {
 	GetSessionByID(id uint) (*models.ChatSession, error)
 	GetTopicIDBySession(sessionID uint) uint
 	Create(value interface{}) error
+	GetTopicsByGrade(grade uint) ([]models.Topic, error)
 }
 
 type Repository struct {
@@ -165,4 +166,10 @@ func (r *Repository) GetTopicIDBySession(sessionID uint) uint {
 	}
 
 	return debugInfo.TopicID
+}
+
+func (r *Repository) GetTopicsByGrade(grade uint) ([]models.Topic, error) {
+	var topics []models.Topic
+	err := r.db.Where("grade_level = ?", grade).Find(&topics).Error
+	return topics, err
 }

@@ -13,11 +13,12 @@ type MistakeLog struct {
 }
 
 type Topic struct {
-	ID         uint      `gorm:"primaryKey"`
-	ParentID   *uint     `json:"parent_id"` // pointer because nullable (root)
+	ID         uint      `gorm:"primaryKey;column:id"`
+	ParentID   *uint     `json:"parent_id" gorm:"column:parent_id"`
 	TopicName  string    `json:"topic_name" gorm:"column:topic_name"`
-	GradeLevel int       `json:"grade_level"`
-	CreatedAt  time.Time `json:"created_at"`
+	GradeLevel uint      `json:"grade_level" gorm:"column:grade_level"`
+	CreatedAt  time.Time `json:"created_at" gorm:"column:created_at"`
+	UpdatedAt  time.Time `json:"updated_at" gorm:"column:updated_at"`
 }
 
 type StudentProgress struct {

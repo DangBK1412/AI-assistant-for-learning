@@ -50,54 +50,7 @@ func (h *Handler) SendMessage(c *gin.Context) {
 
 	go func() {
 		defer close(dataChan)
-
-		// // Bước A: Gửi trạng thái đang xử lý cho UI
-		// dataChan <- `{"status": "processing", "content": "Đang khởi tạo bài tập..."}`
-
-		// // Bước B: Kích hoạt Task qua Service (đã sửa ở bước trước)
-		// topicID := h.svc.GetTopicIDBySession(uint(sessionID))
-
-		// if topicID == 0 {
-		// 	// Thử lấy 1 topic đại diện cho khối lớp (Ví dụ: khối 6 luôn lấy topicID 1)
-		// 	log.Println("Fallback topic used because ID was 0")
-		// 	topicID = 1 // ID an toàn có trong DB
-		// }
-		// err := h.svc.PushGenQuestionTask(topicID, "medium", uint(sessionID), input.Content)
-		// if err != nil {
-		// 	log.Printf("Error pushing gen question task: %v", err)
-		// 	return
-		// }
-
-		// // Bước C: Lắng nghe kết quả stream từ Redis Pub/Sub
-		// // Sử dụng Pool từ Service đã khởi tạo trong main.go
-		// conn := h.svc.GetRedisPool().Get()
-		// defer conn.Close()
-
-		// psc := redis.PubSubConn{Conn: conn}
-		// channelName := fmt.Sprintf("chat_stream_%d", sessionID)
-		// psc.Subscribe(channelName)
-
-		// for {
-		// 	select {
-		// 	case <-c.Request.Context().Done():
-		// 		return
-		// 	default:
-		// 		switch v := psc.Receive().(type) {
-		// 		case redis.Message:
-		// 			payload := string(v.Data)
-		// 			if payload == "[DONE]" {
-		// 				return
-		// 			}
-		// 			dataChan <- payload
-		// 		case error:
-		// 			log.Printf("Redis PubSub error: %v", v)
-		// 			return
-		// 		}
-		// 	}
-		// }
-
 		h.svc.ProcessMessageWithDetection(uint(sessionID), studentID, input.Content, dataChan, input.IsGenMode)
-
 	}()
 
 	c.Stream(func(w io.Writer) bool {

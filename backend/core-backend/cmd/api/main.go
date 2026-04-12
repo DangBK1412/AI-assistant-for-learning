@@ -66,7 +66,7 @@ func main() {
 	reportService := report.NewService(reportRepo)
 	chatService := chat.NewService(
 		chatRepo, reportService, cfg.AiServiceURL,
-		cfg.AI, localStorage, cfg.InternalKey, celeryClient, redisPool, chatHub)
+		cfg.AI, localStorage, cfg.InternalKey, celeryClient, redisPool, chatHub, academicService)
 	feedbackService := feedback.NewService(feedbackRepo)
 	aiTaskService := aitask.NewService(aiTaskRepo, celeryClient, reportService, chatService)
 

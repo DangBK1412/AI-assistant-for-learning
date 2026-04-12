@@ -2,6 +2,7 @@ package academic
 
 import (
 	"fmt"
+	"log"
 
 	"github.com/DangBK1412/backend/core-backend/internal/models"
 	"github.com/DangBK1412/backend/core-backend/internal/shared/repository"
@@ -108,12 +109,10 @@ func (r *Repository) AssignStudentsToClassBulk(enrollments []models.ClassEnrollm
 }
 
 func (r *Repository) GetStudentGradeByID(studentID uint) (uint, error) {
-	var gradeLevel uint
+	var gradeLevel int
 
-	// Truy vấn: Join ClassEnrollment với Class và Semester
-	// Lấy GradeLevel từ bảng Class nơi mà học sinh đó đang theo học
-	// và Học kỳ đó phải đang Active.
-	err := r.db.Table("class_enrollments").
+	// Sử dụng db.Debug() để xem câu SQL thực tế chạy trong terminal
+	result := r.db.Debug().Table("class_enrollments").
 		Select("classes.grade_level").
 		Joins("JOIN classes ON classes.id = class_enrollments.class_id").
 		Joins("JOIN semesters ON semesters.id = classes.semester_id").
@@ -121,13 +120,19 @@ func (r *Repository) GetStudentGradeByID(studentID uint) (uint, error) {
 		Where("semesters.is_active = ?", true).
 		Order("class_enrollments.enrolled_at DESC").
 		Limit(1).
-		Scan(&gradeLevel).Error
+		Scan(&gradeLevel)
 
-	if err != nil {
-		return 0, err
+	if result.Error != nil {
+		return 0, result.Error
 	}
 
-	return gradeLevel, nil
+	if result.RowsAffected == 0 {
+		// Log này sẽ cho bạn biết là do Student chưa có lớp hay do Semester chưa Active
+		log.Printf("Warning: No active enrollment found for StudentID %d", studentID)
+		return 0, fmt.Errorf("no active enrollment found")
+	}
+
+	return uint(gradeLevel), nil
 }
 
 func FilterByTeacherAndSemester(teacherID uint, semesterID uint) func(db *gorm.DB) *gorm.DB {

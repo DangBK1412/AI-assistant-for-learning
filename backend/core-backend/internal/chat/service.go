@@ -11,10 +11,12 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/DangBK1412/backend/core-backend/configs"
+	"github.com/DangBK1412/backend/core-backend/internal/academic"
 	"github.com/DangBK1412/backend/core-backend/internal/models"
 	"github.com/DangBK1412/backend/core-backend/internal/report"
 	"github.com/DangBK1412/backend/core-backend/internal/storage"
@@ -22,7 +24,7 @@ import (
 	"github.com/gomodule/redigo/redis"
 )
 
-var milestoneRe = regexp.MustCompile(`(?i)(x\s*=|đáp án|kết quả|bằng|(?:\d+[\+\-\*\/])+\d+\s*=)`)
+var milestoneRe = regexp.MustCompile(`(?i)(bài\s*\d+|câu\s*\d+|x\s*=|đáp án|kết quả|bằng|(?:\d+[\+\-\*\/])+\d+\s*=)`)
 
 type ChatService interface {
 	ProcessMessageStream(sessionID, studentID, classID uint, content string, dataChan chan<- string, isGenMode bool) error
@@ -47,26 +49,28 @@ type ChatService interface {
 }
 
 type Service struct {
-	repo          ChatRepository
-	reportService report.ReportService
-	AIServiceURL  string
-	HTTPClient    *http.Client
-	aiConfig      *configs.AIConfig
-	storage       storage.Storage
-	InternalKey   string
-	celeryClient  *gocelery.CeleryClient
-	redisPool     *redis.Pool
-	hub           *QuestionHub
+	repo            ChatRepository
+	reportService   report.ReportService
+	academicService academic.AcademicService
+	AIServiceURL    string
+	HTTPClient      *http.Client
+	aiConfig        *configs.AIConfig
+	storage         storage.Storage
+	InternalKey     string
+	celeryClient    *gocelery.CeleryClient
+	redisPool       *redis.Pool
+	hub             *QuestionHub
 }
 
 func NewService(
 	repo ChatRepository, reportService report.ReportService, aiURL string,
 	aiConfig *configs.AIConfig, storage storage.Storage, internalKey string,
-	celeryClient *gocelery.CeleryClient, redisPool *redis.Pool, hub *QuestionHub) *Service {
+	celeryClient *gocelery.CeleryClient, redisPool *redis.Pool, hub *QuestionHub, academicService academic.AcademicService) *Service {
 	return &Service{
-		repo:          repo,
-		reportService: reportService,
-		AIServiceURL:  aiURL,
+		repo:            repo,
+		reportService:   reportService,
+		academicService: academicService,
+		AIServiceURL:    aiURL,
 		HTTPClient: &http.Client{
 			Timeout: time.Minute * 5,
 		},
@@ -404,28 +408,67 @@ func (s *Service) HandleUserMessage(repo ChatRepository, session *models.ChatSes
 
 func (s *Service) ProcessMessageWithDetection(sessionID uint, studentID uint, content string, dataChan chan string, isGenMode bool) {
 	if s.detectExerciseRequest(content) {
-		s.sendSystemMessage(dataChan, "Đang khởi tạo bài tập mới cho bạn... 📝")
-
-		topicID := s.repo.GetTopicIDBySession(sessionID)
-
-		if topicID == 0 {
-			// Thử lấy Topic mặc định của khối lớp nếu không tìm thấy topic cụ thể
-			// Ví dụ: Lấy topic "Ôn tập tổng hợp" của khối lớp đó
-			topicID = 1
-			log.Printf("Warning: topicID is 0 for session %d. Checking for fallback...", sessionID)
-
-			// Nếu vẫn không có, lúc này mới báo lỗi cho User
-			s.sendSystemMessage(dataChan, "Hệ thống chưa xác định được chương trình học của lớp bạn. Vui lòng thử lại sau hoặc liên hệ giáo viên! 🛠️")
-			return
+		grade, err := s.academicService.GetStudentGradeByStudentID(studentID)
+		if err != nil || grade == 0 {
+			log.Printf("Warning: Could not find grade for student %d, defaulting to grade 6", studentID)
+			grade = 6
 		}
 
-		err := s.PushGenQuestionTask(topicID, "medium", sessionID, content)
+		topicID := uint(1)
+
+		topics, err := s.repo.GetTopicsByGrade(grade)
 
 		if err != nil {
-			s.sendSystemMessage(dataChan, "Rất tiếc, hệ thống đang bận. Vui lòng thử lại sau.")
-			dataChan <- "data: [DONE]\n\n"
+			log.Printf("DB Error when getting topics: %v", err)
 		}
+
+		if len(topics) > 0 {
+			log.Printf("Session %d: Classifying among %d topics...", sessionID, len(topics))
+
+			var topicListStr string
+			for _, t := range topics {
+				topicListStr += fmt.Sprintf("ID: %d - %s\n", t.ID, t.TopicName)
+			}
+
+			// Gọi AI phân loại
+			foundID := s.ClassifyTopic(content, topicListStr)
+
+			if foundID != 0 {
+				topicID = foundID
+				log.Printf("AI Selected TopicID: %d", topicID)
+			} else {
+				// Nếu AI trả về 0 hoặc lỗi, dùng Topic đầu tiên của khối lớp đó thay vì để ID 0
+				topicID = topics[0].ID
+				log.Printf("AI failed to classify. Falling back to first topic ID: %d", topicID)
+			}
+		} else {
+			log.Printf("CRITICAL: No topics found for grade %d in Database!", grade)
+			// Trường hợp này topicID sẽ giữ giá trị 1 (mặc định)
+		}
+
+		// Đẩy Task sang Celery (Lúc này chắc chắn topicID > 0)
+		err = s.PushGenQuestionTask(topicID, "medium", sessionID, content)
+
+		if err != nil {
+			log.Printf("Push Task Error: %v", err)
+			s.sendSystemMessage(dataChan, "Hệ thống đang bận xử lý, vui lòng đợi giây lát.")
+		}
+
+		s.ListenRedisAndStream(sessionID, dataChan)
 		return
+	}
+
+	effectiveGenMode := isGenMode
+
+	isMultipleAnswers := strings.Contains(strings.ToLower(content), "bài") || strings.Contains(content, ":")
+
+	if !effectiveGenMode {
+		// Nếu khớp Milestone HOẶC có cấu trúc liệt kê bài tập
+		// VÀ Lịch sử có dấu hiệu AI đã giao bài
+		if (s.checkMilestone(content) || isMultipleAnswers) && s.isAnsweringExtended(sessionID) {
+			effectiveGenMode = true
+			log.Printf("[EduAI] User gửi danh sách đáp án. Kích hoạt phân tích Mastery tập trung.")
+		}
 	}
 
 	session, _ := s.repo.GetSessionByID(sessionID)
@@ -434,7 +477,7 @@ func (s *Service) ProcessMessageWithDetection(sessionID uint, studentID uint, co
 		classID = *session.ClassID
 	}
 
-	if err := s.ProcessMessageStream(sessionID, studentID, classID, content, dataChan, isGenMode); err != nil {
+	if err := s.ProcessMessageStream(sessionID, studentID, classID, content, dataChan, effectiveGenMode); err != nil {
 		log.Printf("Stream error: %v", err)
 		dataChan <- `{"status": "error", "content": "Lỗi kết nối AI"}`
 	}
@@ -526,4 +569,124 @@ func (s *Service) checkRepetition(sessionID, studentID uint) bool {
 
 func (s *Service) SaveMessage(msg *models.Message) error {
 	return s.repo.SaveMessage(msg)
+}
+
+func (s *Service) ListenRedisAndStream(sessionID uint, dataChan chan string) {
+	conn := s.redisPool.Get()
+	defer conn.Close()
+
+	psc := redis.PubSubConn{Conn: conn}
+	channelName := fmt.Sprintf("chat_stream_%d", sessionID)
+	psc.Subscribe(channelName)
+
+	log.Printf("[Redis] Subscribed to %s", channelName)
+
+	for {
+		switch v := psc.Receive().(type) {
+		case redis.Message:
+			payload := string(v.Data)
+			if payload == "[DONE]" {
+				log.Printf("[Redis] Stream [DONE] for session %d", sessionID)
+				dataChan <- "data: [DONE]\n\n" // Tín hiệu kết thúc cho Frontend
+				return
+			}
+			// Chuyển tiếp chunk từ Python sang dataChan của SSE
+			dataChan <- fmt.Sprintf("data: %s\n\n", payload)
+
+		case error:
+			log.Printf("[Redis] Error: %v", v)
+			return
+		}
+	}
+}
+
+func (s *Service) ClassifyTopic(content string, topicList string) uint {
+	rawID, err := s.callPythonClassify(content, topicList)
+	if err != nil {
+		return 0
+	}
+
+	// Nếu Python trả về JSON là {"choices": [...]} thì rawID sẽ là nội dung Content
+	// Hãy dùng Regex bắt số nhưng ưu tiên số cuối cùng nếu có dạng "ID: 5"
+	re := regexp.MustCompile(`\d+`)
+	matches := re.FindAllString(rawID, -1)
+
+	if len(matches) > 0 {
+		// Lấy số cuối cùng trong chuỗi để tránh bắt nhầm số 1 ở nhãn "ID: 1"
+		lastMatch := matches[len(matches)-1]
+		id, _ := strconv.ParseUint(lastMatch, 10, 32)
+		return uint(id)
+	}
+	return 0
+}
+
+func (s *Service) callPythonClassify(userContent string, topicListStr string) (string, error) {
+	// 1. Chuẩn bị Prompt (giữ nguyên)
+	prompt := fmt.Sprintf(`[SYSTEM]: Bạn là máy phân loại dữ liệu.
+		[DANH SÁCH CHỦ ĐỀ]:
+		%s
+		[TIN NHẮN]: "%s"
+		[YÊU CẦU]: Chỉ trả về DUY NHẤT con số ID. Không giải thích, không thêm chữ. Ví dụ: "5"`,
+		topicListStr, userContent)
+	// 2. Tạo body request (giữ nguyên)
+	requestBody, _ := json.Marshal(map[string]interface{}{
+		"prompt": prompt,
+		"model":  "qwen2.5:3b",
+	})
+
+	url := fmt.Sprintf("%s/v1/chat/classify", s.AIServiceURL)
+	// 3. Gửi request (Sửa localhost thành tên container nếu dùng Docker)
+	resp, err := http.Post(url, "application/json", bytes.NewBuffer(requestBody))
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+
+	// 4. Đọc và Parse kết quả bằng struct 'result'
+	var result struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+
+	bodyBytes, _ := io.ReadAll(resp.Body)
+	log.Printf("Raw AI Classify Response: %s", string(bodyBytes))
+
+	if err := json.Unmarshal(bodyBytes, &result); err != nil {
+		return "", fmt.Errorf("unmarshal error: %v", err)
+	}
+
+	// 5. Kiểm tra dữ liệu trả về từ mảng Choices
+	if len(result.Choices) > 0 {
+		return result.Choices[0].Message.Content, nil
+	}
+
+	return "", fmt.Errorf("AI response is empty")
+}
+
+func (s *Service) isAnsweringExtended(sessionID uint) bool {
+	// Lấy 5 tin nhắn gần nhất để bao quát khoảng cách 2-3 tin
+	history, _ := s.repo.GetMessagesBySession(sessionID, 0, 5)
+
+	for _, m := range history {
+		// Nếu trong 5 tin gần nhất, AI có đưa ra một bài tập/câu hỏi
+		if m.SenderRole == "assistant" && s.containsExerciseKeywords(m.Content) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) containsExerciseKeywords(text string) bool {
+	// Các từ khóa AI hay dùng khi ra đề cho học sinh TDTU/EduAI
+	indicators := []string{"?", "hãy giải", "tính", "tìm x", "đáp án là gì", "bài tập:"}
+	t := strings.ToLower(text)
+	for _, ind := range indicators {
+		if strings.Contains(t, ind) {
+			return true
+		}
+	}
+	return false
 }

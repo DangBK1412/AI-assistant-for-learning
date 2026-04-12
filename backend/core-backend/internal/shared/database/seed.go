@@ -126,7 +126,7 @@ func Seed(db *gorm.DB) {
 	for _, ch := range allChapters {
 		parentTopic := models.Topic{
 			TopicName:  ch.Name,
-			GradeLevel: ch.GradeLevel,
+			GradeLevel: (uint)(ch.GradeLevel),
 			ParentID:   nil,
 		}
 		db.Create(&parentTopic)
@@ -134,7 +134,7 @@ func Seed(db *gorm.DB) {
 		for _, topicName := range ch.Topics {
 			childTopic := models.Topic{
 				TopicName:  topicName,
-				GradeLevel: ch.GradeLevel,
+				GradeLevel: (uint)(ch.GradeLevel),
 				ParentID:   &parentTopic.ID,
 			}
 			db.Create(&childTopic)

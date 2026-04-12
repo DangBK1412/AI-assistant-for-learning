@@ -117,8 +117,14 @@ func (s *Service) GetTopHardestTopics(classID *uint, gradeLevel *uint) ([]Hardes
 
 func (s *Service) GetTopicContext(idStr string) (map[string]interface{}, error) {
 	id, err := strconv.ParseUint(idStr, 10, 32)
-	if err != nil {
-		return nil, err
+	if err != nil || id == 0 { // Chặn ngay nếu ID = 0
+		return map[string]interface{}{
+			"topic_id":     1,
+			"name":         "Chủ đề tổng hợp",
+			"grade":        6,
+			"instructions": "Học sinh chưa chọn chủ đề cụ thể. Hãy tạo một bài tập toán lớp 6 ngẫu nhiên.",
+		}, nil
+		// Thay vì return err (gây 404), ta trả về một context "vạn năng" để AI vẫn chạy được.
 	}
 
 	topic, err := s.repo.GetTopicByID(uint(id))

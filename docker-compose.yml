@@ -25,6 +25,7 @@ services:
     networks:
       - math-network
     environment:
+      - OLLAMA_HOST=http://ollama:11434
       - OLLAMA_KEEP_ALIVE=-1 # reduce timeout for model loading, set -1 to disable timeout
     entrypoint: /bin/sh -c "/bin/ollama serve"
     profiles: ["services"]

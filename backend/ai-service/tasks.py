@@ -60,8 +60,9 @@ def get_model():
 app = Celery("ai_tasks", broker=CELERY_BROKER)
 app.conf.update(
     broker_connection_retry_on_startup=True,
-    worker_prefetch_multiplier=1,
-    task_track_started=True
+    worker_prefetch_multiplier=1, # Chỉ lấy 1 task mỗi lần
+    task_acks_late=True,          # Chỉ xác nhận đã xong khi chạy thực sự xong
+    worker_concurrency=1          # RẤT QUAN TRỌNG: Chỉ chạy 1 task AI cùng lúc để bảo vệ VRAM 4GB
 )
 
 def clean_text(text):

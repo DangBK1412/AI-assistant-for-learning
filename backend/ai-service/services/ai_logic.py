@@ -6,7 +6,7 @@ from typing import Any, List, Dict, Optional
 from sympy import re
 
 OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://ollama:11434")
-client = ollama.AsyncClient(host=OLLAMA_HOST)
+# client = ollama.AsyncClient(host=OLLAMA_HOST)
 
 SYSTEM_PROMPT = (
     "Bạn là trợ lý toán học EduAI. Quy tắc hiển thị:\n"
@@ -18,6 +18,7 @@ SYSTEM_PROMPT = (
 
 async def call_llm_base(messages: List[Dict[str, str]], model: str = "qwen2.5:3b", is_json: bool = False) -> Any:
     """Hàm gọi Ollama Async dùng chung cho toàn bộ service"""
+    local_client = ollama.AsyncClient(host=OLLAMA_HOST)
     options = {
         "temperature": 0.1 if is_json else 0.7, 
         "top_p": 0.8,
@@ -25,7 +26,7 @@ async def call_llm_base(messages: List[Dict[str, str]], model: str = "qwen2.5:3b
     }
     
     try:
-        response = await client.chat(
+        response = await local_client.chat(
             model=model,
             messages=messages,
             format="json" if is_json else None,
@@ -72,22 +73,19 @@ async def call_ai_service_to_analyze(context_text: str, trigger_type: str, topic
 
     result = await call_llm_base(messages, is_json=True)
 
-    default_result = {
-        "has_mistake": False,
-        "mistake_type": None,
-        "topic_id": 1, 
-        "is_solved": False,
-        "reason": "Fallback: Could not determine topic precisely"
-    }
+    # Nếu AI fail hoặc trả về rác, đừng trả về None cho topic_id
+    if not result or not isinstance(result, dict):
+        return {"has_mistake": False, "topic_id": 0, "reason": "AI Error"}
+
+    # Tìm mọi cách để moi ra cái ID, kể cả khi AI đặt tên key sai
+    tid = result.get("topic_id") or result.get("topicID") or result.get("id")
     
-    if result:
-        try:
-            result["topic_id"] = int(result.get("topic_id", 1))
-        except:
-            result["topic_id"] = 1
-        return result
+    try:
+        result["topic_id"] = int(tid) if tid is not None else 0
+    except:
+        result["topic_id"] = 0
         
-    return default_result
+    return result
 
 async def call_ai_to_generate_question(topic_context: Dict[str, Any], difficulty: str) -> Optional[Dict[str, Any]]:
     """Gọi LLM để tạo câu hỏi toán học dựa trên context từ Go."""
@@ -117,10 +115,8 @@ async def call_ai_to_generate_question(topic_context: Dict[str, Any], difficulty
     return await call_llm_base(messages, is_json=True)
 
 async def call_ai_stream_to_generate(topic_context: Dict[str, Any], difficulty: str):
-    """
-    Generator function gọi Ollama ở chế độ Stream.
-    Yield từng chunk (mảnh) text để gửi về Redis.
-    """
+    client = ollama.AsyncClient(host=os.getenv("OLLAMA_HOST", "http://ollama:11434"))
+
     system_prompt = (
         "Bạn là chuyên gia soạn đề Toán EduAI cho học sinh THCS Việt Nam.\n"
         "NHIỆM VỤ: Tạo 1 bài tập toán học chất lượng.\n"
@@ -143,17 +139,23 @@ async def call_ai_stream_to_generate(topic_context: Dict[str, Any], difficulty: 
     ]
 
     try:
-        async for part in await client.chat(
+        stream = await client.chat(
             model="qwen2.5:3b",
             messages=messages,
             stream=True,
             options={"temperature": 0.7}
-        ):
-            yield part['message']['content']
+        )
+
+        async for part in stream:
+            if 'message' in part and 'content' in part['message']:
+                yield part['message']['content']
             
     except Exception as e:
         print(f"!!! Streaming Error: {e}")
         yield f"Lỗi trong quá trình tạo câu hỏi: {str(e)}"
+    
+    finally:
+        await client._client.aclose()
         
 async def call_ai_to_judge_performance(user_content: str, ai_response: str) -> int:
     system_prompt = (

@@ -40,24 +40,52 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
   const [loading, setLoading] = useState(true);
 
   const fetchFullUserData = async () => {
-    const userData = await authService.getMe();
-    
-    if (userData.role === 'student') {
-      try {
-        const studentProfile = await academicService.getStudentGrade(userData.id); 
-        
-        return {
-          ...userData,
-          grade: studentProfile.grade_level
-        };
-      } catch (err) {
-        console.error("Không thể lấy thông tin lớp học của học sinh");
-        return { ...userData, grade: null };
+  // 1. Lấy thông tin User cơ bản từ Auth Service (/auth/me)
+  const userData = await authService.getMe();
+  
+  // 2. Nếu là học sinh, bổ sung thông tin học thuật
+  if (userData.role === 'student') {
+    try {
+      // Gọi API /academic/students/:id/info mà bạn vừa gửi
+      const academicInfo = await academicService.getStudentAcademicInfo(userData.id);
+      
+      // Khởi tạo các biến chứa thông tin chi tiết
+      let className = 'N/A';
+      let teacherName = 'Đang cập nhật';
+      let academicYear = '2025-2026';
+
+      // Lấy chi tiết lớp học từ class_id nhận được
+      if (academicInfo.class_id) {
+        const classDetails = await academicService.getClassroom(academicInfo.class_id);
+        className = classDetails.class_name;
+        // Nếu API Classroom của bạn sau này có thêm teacher_name, hãy gán ở đây:
+        // teacherName = classDetails.teacher_name; 
       }
+
+      // Lấy niên khóa từ học kỳ hiện tại
+      try {
+        const currentSemester = await academicService.getCurrentSemester();
+        academicYear = currentSemester.academic_year;
+      } catch (semErr) {
+        console.warn("Không lấy được thông tin học kỳ");
+      }
+
+      return {
+        ...userData,
+        grade: academicInfo.grade_level,
+        class_name: className,
+        teacher_name: teacherName,
+        academic_year: academicYear
+      };
+    } catch (err) {
+      console.error("Lỗi khi đồng bộ dữ liệu học sinh:", err);
+      return { ...userData, grade: null };
     }
-    
-    return { ...userData, grade: null };
-  };
+  }
+  
+  // Đối với giáo viên hoặc admin, trả về userData cơ bản
+  return { ...userData, grade: null };
+};
 
   // check login event
   useEffect(() => {
