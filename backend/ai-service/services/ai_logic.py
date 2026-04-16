@@ -1,29 +1,60 @@
 import os
 import json
+import re
 import ollama
+import psycopg
+from pgvector.psycopg import register_vector
 from typing import Any, List, Dict, Optional
 
-from sympy import re
-
 OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://ollama:11434")
-# client = ollama.AsyncClient(host=OLLAMA_HOST)
+VECTOR_DB_URL = os.getenv("VECTOR_DB_URL")
 
-SYSTEM_PROMPT = (
-    "Bạn là trợ lý toán học EduAI. Quy tắc hiển thị:\n"
-    "1. CÔNG THỨC TRONG DÒNG: Luôn viết dạng $A = B$. Tuyệt đối KHÔNG xuống dòng sau dấu $.\n"
-    "2. CÔNG THỨC KHỐI: Chỉ dùng $$ khi công thức rất dài. Đặt $$ ở dòng riêng.\n"
-    "3. KÝ TỰ: Chỉ dùng ký tự Latinh (a, b, c, r, h...). KHÔNG dùng ký tự lạ.\n"
-    "4. NGÔN NGỮ: Giải thích ngắn gọn bằng tiếng Việt, công thức viết ngay sau dấu hai chấm."
-)
+# --- HÀM TRUY XUẤT VECTOR ---
+
+async def get_relevant_context(user_query: str, doc_id: Optional[int] = None, limit: int = 3) -> str:
+    """
+    Tìm kiếm ngữ cảnh từ database sử dụng pgvector.
+    Hàm này async hóa logic bạn cung cấp để dùng trong các service AI.
+    """
+    try:
+        # 1. Chuyển đổi query thành vector sử dụng Ollama (để đồng bộ với Python service)
+        local_client = ollama.AsyncClient(host=OLLAMA_HOST)
+        embed_resp = await local_client.embeddings(model="nomic-embed-text", prompt=user_query)
+        query_embedding = embed_resp['embedding']
+
+        with psycopg.connect(VECTOR_DB_URL) as conn:
+            register_vector(conn)
+            with conn.cursor() as cur:
+                # Sử dụng phép toán <=> (Cosine Distance) để tìm các đoạn gần nhất
+                # Nếu có doc_id, ta lọc theo tài liệu cụ thể, nếu không thì tìm toàn bộ
+                sql = """
+                    SELECT content 
+                    FROM document_chunks 
+                    WHERE 1=1
+                """
+                params = []
+                if doc_id:
+                    sql += " AND document_id = %s"
+                    params.append(doc_id)
+                
+                sql += " ORDER BY embedding <=> %s LIMIT %s"
+                params.extend([query_embedding, limit])
+                
+                cur.execute(sql, params)
+                rows = cur.fetchall()
+                
+                if not rows:
+                    return ""
+                return "\n".join([row[0] for row in rows])
+    except Exception as e:
+        print(f"!!! RAG Search Error: {e}")
+        return ""
+
+# --- HÀM GỌI LLM CƠ BẢN ---
 
 async def call_llm_base(messages: List[Dict[str, str]], model: str = "qwen2.5:3b", is_json: bool = False) -> Any:
-    """Hàm gọi Ollama Async dùng chung cho toàn bộ service"""
     local_client = ollama.AsyncClient(host=OLLAMA_HOST)
-    options = {
-        "temperature": 0.1 if is_json else 0.7, 
-        "top_p": 0.8,
-        "num_predict": 1024
-    }
+    options = {"temperature": 0.1 if is_json else 0.7, "top_p": 0.8, "num_predict": 1024}
     
     try:
         response = await local_client.chat(
@@ -33,143 +64,103 @@ async def call_llm_base(messages: List[Dict[str, str]], model: str = "qwen2.5:3b
             options=options
         )
         content = response['message']['content']
-        
         if is_json:
             clean_content = content.replace("```json", "").replace("```", "").strip()
             return json.loads(clean_content)
         return content
-        
     except Exception as e:
         print(f"!!! LLM Base Error: {e}")
         return None if is_json else f"Lỗi hệ thống AI: {str(e)}"
-    
+
+# --- CÁC HÀM NGHIỆP VỤ EDU-AI ---
+
 async def call_ai_service_to_analyze(context_text: str, trigger_type: str, topics_context: str) -> Dict[str, Any]:
-    """Phân tích hội thoại để phát hiện lỗi sai và mapping với TopicID thực tế từ DB."""
+    """Phân tích hội thoại và lỗi sai bằng RAG"""
+    # Lấy context từ tài liệu (mặc định không lọc theo doc_id để bao quát kiến thức)
+    rag_context = await get_relevant_context(context_text)
     
     system_prompt = (
-        "Bạn là một chuyên gia giáo dục Toán học bậc THCS tại Việt Nam.\n"
-        "NHIỆM VỤ: Phân tích hội thoại để phát hiện lỗi sai và phân loại kiến thức.\n\n"
-        "DANH SÁCH CHỦ ĐỀ (TOPICS) HỢP LỆ TỪ DATABASE:\n"
-        "Dưới đây là các ID và tên chủ đề bạn ĐƯỢC PHÉP sử dụng. Hãy chọn ID phù hợp nhất.\n"
-        f"{topics_context}\n\n"
-        "YÊU CẦU TRẢ VỀ JSON DUY NHẤT:\n"
-        "- has_mistake (bool): True nếu phát hiện học sinh làm sai hoặc hổng kiến thức.\n"
-        "- mistake_type (string): Phân loại ('Tính toán', 'Logic', 'Hổng kiến thức') hoặc null nếu không có lỗi.\n"
-        "- topic_id (int): BẮT BUỘC chọn ID chính xác từ danh sách trên dựa vào nội dung bài toán.\n"
-        "- is_solved (bool): True nếu học sinh đã hoàn thành đúng bài tập hiện tại.\n"
-        "- reason (string): Giải thích ngắn gọn về lỗi hoặc tiến độ của học sinh."
-    )
-
-    user_task = (
-        f"TRIGGER: {trigger_type}\n"
-        f"CONTEXT HISTORY:\n{context_text}\n"
-        "Yêu cầu: Phân tích dựa trên danh sách Topic đã cho và trả về định dạng JSON."
+        "Bạn là chuyên gia giáo dục Toán THCS Việt Nam.\n"
+        f"KIẾN THỨC THAM KHẢO:\n{rag_context}\n\n"
+        f"DANH SÁCH CHỦ ĐỀ HỢP LỆ:\n{topics_context}\n\n"
+        "NHIỆM VỤ: Phân tích hội thoại, phát hiện lỗi sai. Trả về JSON:\n"
+        "- has_mistake (bool), mistake_type (string), topic_id (int), is_solved (bool), reason (string)."
     )
 
     messages = [
         {"role": "system", "content": system_prompt},
-        {"role": "user", "content": user_task}
+        {"role": "user", "content": f"TRIGGER: {trigger_type}\nCONTEXT: {context_text}"}
     ]
-
-    result = await call_llm_base(messages, is_json=True)
-
-    # Nếu AI fail hoặc trả về rác, đừng trả về None cho topic_id
-    if not result or not isinstance(result, dict):
-        return {"has_mistake": False, "topic_id": 0, "reason": "AI Error"}
-
-    # Tìm mọi cách để moi ra cái ID, kể cả khi AI đặt tên key sai
-    tid = result.get("topic_id") or result.get("topicID") or result.get("id")
     
-    try:
-        result["topic_id"] = int(tid) if tid is not None else 0
-    except:
-        result["topic_id"] = 0
-        
-    return result
+    result = await call_llm_base(messages, is_json=True)
+    
+    # Xử lý an toàn cho topic_id
+    if result:
+        tid = result.get("topic_id") or result.get("topicID")
+        result["topic_id"] = int(tid) if tid else 0
+    return result or {"has_mistake": False, "topic_id": 0, "reason": "AI Error"}
 
 async def call_ai_to_generate_question(topic_context: Dict[str, Any], difficulty: str) -> Optional[Dict[str, Any]]:
-    """Gọi LLM để tạo câu hỏi toán học dựa trên context từ Go."""
+    """Tạo câu hỏi dựa trên nội dung tài liệu chuẩn"""
+    search_query = f"Kiến thức lớp {topic_context.get('grade')} về {topic_context.get('name')}"
+    rag_context = await get_relevant_context(search_query)
     
     system_prompt = (
-        "Bạn là chuyên gia soạn đề Toán THCS tại Việt Nam.\n"
-        "NHIỆM VỤ: Tạo 1 câu hỏi toán học chất lượng cao.\n"
-        "YÊU CẦU ĐỊNH DẠNG JSON:\n"
-        "- content (string): Đề bài (Sử dụng LaTeX $ cho inline, $$ cho block).\n"
-        "- solution (string): Lời giải chi tiết (Sử dụng LaTeX).\n"
-        "- difficulty (string): Trả về đúng mức độ được yêu cầu.\n"
-    )
-
-    user_task = (
-        f"CHỦ ĐỀ: {topic_context.get('name')}\n"
-        f"KHỐI LỚP: {topic_context.get('grade')}\n"
-        f"MỨC ĐỘ: {difficulty}\n"
-        f"GHI CHÚ: {topic_context.get('instructions')}\n"
-        "Hãy tạo một câu hỏi mới lạ, tránh lặp lại các bài toán quá cơ bản."
+        "Bạn là chuyên gia soạn đề Toán THCS.\n"
+        f"Dựa trên tài liệu: {rag_context}\n"
+        "Tạo 1 câu hỏi JSON: content (LaTeX), solution (LaTeX), difficulty."
     )
 
     messages = [
         {"role": "system", "content": system_prompt},
-        {"role": "user", "content": user_task}
+        {"role": "user", "content": f"Chủ đề: {topic_context.get('name')}, Mức độ: {difficulty}"}
     ]
-
     return await call_llm_base(messages, is_json=True)
 
 async def call_ai_stream_to_generate(topic_context: Dict[str, Any], difficulty: str):
-    client = ollama.AsyncClient(host=os.getenv("OLLAMA_HOST", "http://ollama:11434"))
+    """Stream nội dung bài tập từ RAG"""
+    search_query = f"Bài tập {topic_context.get('name')} lớp {topic_context.get('grade')}"
+    rag_context = await get_relevant_context(search_query)
 
     system_prompt = (
-        "Bạn là chuyên gia soạn đề Toán EduAI cho học sinh THCS Việt Nam.\n"
-        "NHIỆM VỤ: Tạo 1 bài tập toán học chất lượng.\n"
-        "QUY TẮC:\n"
-        "1. Luôn dùng LaTeX: $ cho công thức trong dòng, $$ cho khối riêng.\n"
-        "2. Ngôn ngữ: Tiếng Việt, trình bày rõ ràng, sư phạm.\n"
-        "3. Tuyệt đối không trả về JSON hay code block, chỉ trả về nội dung đề bài trực tiếp."
+        "Bạn là trợ lý soạn đề EduAI. Dùng LaTeX.\n"
+        f"NGỮ CẢNH: {rag_context}\n"
+        "Chỉ trả về đề bài, không JSON."
     )
 
-    user_task = (
-        f"CHỦ ĐỀ: {topic_context.get('name')}\n"
-        f"KHỐI LỚP: {topic_context.get('grade')}\n"
-        f"MỨC ĐỘ: {difficulty}\n"
-        "Hãy tạo đề bài cho bài tập này."
-    )
-
-    messages = [
-        {"role": "system", "content": system_prompt},
-        {"role": "user", "content": user_task}
-    ]
-
+    local_client = ollama.AsyncClient(host=OLLAMA_HOST)
     try:
-        stream = await client.chat(
+        stream = await local_client.chat(
             model="qwen2.5:3b",
-            messages=messages,
-            stream=True,
-            options={"temperature": 0.7}
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": f"Tạo bài tập {topic_context.get('name')} mức {difficulty}"}
+            ],
+            stream=True
         )
-
         async for part in stream:
-            if 'message' in part and 'content' in part['message']:
-                yield part['message']['content']
-            
-    except Exception as e:
-        print(f"!!! Streaming Error: {e}")
-        yield f"Lỗi trong quá trình tạo câu hỏi: {str(e)}"
-    
+            yield part['message']['content']
     finally:
-        await client._client.aclose()
-        
+        await local_client._client.aclose()
+
 async def call_ai_to_judge_performance(user_content: str, ai_response: str) -> int:
+    """Chấm điểm dựa trên tài liệu tham khảo"""
+    rag_context = await get_relevant_context(user_content)
+
     system_prompt = (
-        "Bạn là giám khảo Toán EduAI. Hãy chấm điểm câu trả lời của học sinh (0-100).\n"
-        "100: Đúng hoàn toàn | 50: Có ý đúng nhưng chưa xong | 0: Sai hoặc nói 'không biết'.\n"
-        "Chỉ trả về 1 con số duy nhất."
+        "Bạn là giám khảo Toán.\n"
+        f"ĐÁP ÁN THAM KHẢO:\n{rag_context}\n"
+        "Chấm điểm học sinh (0-100). Chỉ trả về số."
     )
+    
     messages = [
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": f"Học sinh: {user_content}\nAI: {ai_response}"}
     ]
-    result = await call_llm_base(messages, is_json=False)
+    
+    result = await call_llm_base(messages)
     try:
-        score = int(re.search(r'\d+', str(result)).group())
-        return min(max(score, 0), 100)
+        score_match = re.search(r'\d+', str(result))
+        return min(max(int(score_match.group()), 0), 100) if score_match else 50
     except:
         return 50

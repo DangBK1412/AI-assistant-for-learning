@@ -48,6 +48,12 @@ type ChatService interface {
 	GetRepo() ChatRepository
 }
 
+type AIConfigProvider interface {
+	GetEffectiveConfig(studentID, classID uint) (*models.AIConfig, error)
+	BuildSystemPrompt(config *models.AIConfig) string
+	MapDifficultyToTemp(level int) float64
+}
+
 type Service struct {
 	repo            ChatRepository
 	reportService   report.ReportService
@@ -60,12 +66,14 @@ type Service struct {
 	celeryClient    *gocelery.CeleryClient
 	redisPool       *redis.Pool
 	hub             *QuestionHub
+	aiConfigService AIConfigProvider
 }
 
 func NewService(
 	repo ChatRepository, reportService report.ReportService, aiURL string,
 	aiConfig *configs.AIConfig, storage storage.Storage, internalKey string,
-	celeryClient *gocelery.CeleryClient, redisPool *redis.Pool, hub *QuestionHub, academicService academic.AcademicService) *Service {
+	celeryClient *gocelery.CeleryClient, redisPool *redis.Pool, hub *QuestionHub,
+	academicService academic.AcademicService) *Service {
 	return &Service{
 		repo:            repo,
 		reportService:   reportService,
@@ -83,6 +91,10 @@ func NewService(
 	}
 }
 
+func (s *Service) SetConfigProvider(p AIConfigProvider) {
+	s.aiConfigService = p
+}
+
 func (s *Service) GetHub() *QuestionHub {
 	return s.hub
 }
@@ -95,56 +107,68 @@ func (s *Service) GetRepo() ChatRepository {
 	return s.repo
 }
 
-func (s *Service) CallPythonAIStream(prompt string, w io.Writer) error {
-	reqBody := map[string]interface{}{
-		"model":       "qwen2.5:3b",
-		"messages":    []map[string]string{{"role": "user", "content": prompt}},
-		"temperature": 0.7,
-		"max_tokens":  1024,
-		"stream":      true, // Bật stream cho Python
-	}
+// func (s *Service) CallPythonAIStream(prompt string, w io.Writer) error {
+// 	reqBody := map[string]interface{}{
+// 		"model":       "qwen2.5:3b",
+// 		"messages":    []map[string]string{{"role": "user", "content": prompt}},
+// 		"temperature": 0.7,
+// 		"max_tokens":  1024,
+// 		"stream":      true, // Bật stream cho Python
+// 	}
 
-	jsonData, _ := json.Marshal(reqBody)
-	url := fmt.Sprintf("%s/v1/chat/completions", s.AIServiceURL)
+// 	jsonData, _ := json.Marshal(reqBody)
+// 	url := fmt.Sprintf("%s/v1/chat/completions", s.AIServiceURL)
 
-	req, _ := http.NewRequest("POST", url, bytes.NewBuffer(jsonData))
-	req.Header.Set("Content-Type", "application/json")
-	if s.aiConfig != nil {
-		req.Header.Set("X-Internal-Key", s.InternalKey)
-	}
+// 	req, _ := http.NewRequest("POST", url, bytes.NewBuffer(jsonData))
+// 	req.Header.Set("Content-Type", "application/json")
+// 	if s.aiConfig != nil {
+// 		req.Header.Set("X-Internal-Key", s.InternalKey)
+// 	}
 
-	resp, err := s.HTTPClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
+// 	resp, err := s.HTTPClient.Do(req)
+// 	if err != nil {
+// 		return err
+// 	}
+// 	defer resp.Body.Close()
 
-	reader := bufio.NewReader(resp.Body)
-	for {
-		line, err := reader.ReadBytes('\n')
-		if err != nil {
-			if err == io.EOF {
-				break
-			}
-			return err
-		}
+// 	reader := bufio.NewReader(resp.Body)
+// 	for {
+// 		line, err := reader.ReadBytes('\n')
+// 		if err != nil {
+// 			if err == io.EOF {
+// 				break
+// 			}
+// 			return err
+// 		}
 
-		// Ghi trực tiếp dòng này xuống Response của Client (Frontend)
-		w.Write(line)
+// 		// Ghi trực tiếp dòng này xuống Response của Client (Frontend)
+// 		w.Write(line)
 
-		// Ép Go đẩy dữ liệu đi ngay (Flush)
-		if f, ok := w.(http.Flusher); ok {
-			f.Flush()
-		}
-	}
-	return nil
-}
+// 		// Ép Go đẩy dữ liệu đi ngay (Flush)
+// 		if f, ok := w.(http.Flusher); ok {
+// 			f.Flush()
+// 		}
+// 	}
+// 	return nil
+// }
 
 func (s *Service) GetTopicIDBySession(sessionID uint) uint {
 	return s.repo.GetTopicIDBySession(sessionID)
 }
 
 func (s *Service) ProcessMessageStream(sessionID, studentID, classID uint, content string, dataChan chan<- string, isGenMode bool) error {
+	config, err := s.aiConfigService.GetEffectiveConfig(studentID, classID)
+	if err != nil {
+		log.Printf("Error getting AI config for student %d in class %d: %v. Using default config.", studentID, classID, err)
+	}
+	// 2. Tạo System Prompt dựa trên cấu hình (Socrates, Chi tiết,...)
+	systemPrompt := s.aiConfigService.BuildSystemPrompt(config)
+
+	// 3. Tính toán Temperature dựa trên độ khó
+	temperature := 0.7
+	if config != nil {
+		temperature = s.aiConfigService.MapDifficultyToTemp(config.DifficultyLevel)
+	}
 	return s.repo.WithTransaction(func(txRepo ChatRepository) error {
 
 		userMsg := &models.Message{
@@ -168,7 +192,7 @@ func (s *Service) ProcessMessageStream(sessionID, studentID, classID uint, conte
 		aiMessages := []map[string]string{
 			{
 				"role":    "system",
-				"content": "Bạn là trợ lý học tập EduAI. Hãy giải bài tập toán một cách chi tiết, sử dụng LaTeX cho các công thức. Dựa vào lịch sử trò chuyện để trả lời mạch lạc.",
+				"content": systemPrompt,
 			},
 		}
 
@@ -188,7 +212,7 @@ func (s *Service) ProcessMessageStream(sessionID, studentID, classID uint, conte
 			"model":       "qwen2.5:3b",
 			"messages":    aiMessages,
 			"stream":      true,
-			"temperature": 0.7,
+			"temperature": temperature,
 		}
 		jsonData, _ := json.Marshal(reqBody)
 

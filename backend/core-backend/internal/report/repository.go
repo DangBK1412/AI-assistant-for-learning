@@ -15,6 +15,7 @@ type ReportRepository interface {
 	SaveMistake(mistake *models.MistakeLog) error
 	GetStudentProgressList(classID *uint, topicID *uint) ([]models.StudentProgress, error)
 	GetHardestTopics(classID *uint, gradeLevel *uint, limit int) ([]HardestTopicResponse, error)
+	GetStudentChartData(studentID uint) ([]models.StudentProgress, error)
 }
 
 type Repository struct {
@@ -167,4 +168,15 @@ func (r *Repository) GetHardestTopics(classID *uint, gradeLevel *uint, limit int
 	}
 
 	return results, nil
+}
+
+func (r *Repository) GetStudentChartData(studentID uint) ([]models.StudentProgress, error) {
+	var progress []models.StudentProgress
+
+	// Lấy dữ liệu từ 5 tháng trước đến nay
+	err := r.db.Where("student_id = ? AND recorded_at >= CURRENT_DATE - INTERVAL '5 months'", studentID).
+		Order("recorded_at ASC").
+		Find(&progress).Error
+
+	return progress, err
 }

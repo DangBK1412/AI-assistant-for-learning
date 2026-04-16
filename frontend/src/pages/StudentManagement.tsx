@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import { GraduationCap, Plus, LayoutGrid, Info } from 'lucide-react';
+import { GraduationCap, Plus, LayoutGrid, Info ,Settings} from 'lucide-react';
 import ClassList from '../components/StudentManagement/ClassList';
 import CreateClassModal from '../components/StudentManagement/CreateClassModal';
 import ClassDetailView from '../components/StudentManagement/ClassDetailView';
 import StudentDetailView from '../components/StudentManagement/StudentDetailView';
 import DifficultTopicsCard from '../components/Report/DifficultTopicsCard';
 import { academicService } from '../services/academic';
+import AIConfigModal from '../components/AIConfigModal';
 
 const StudentManagement: React.FC = () => {
   const [viewState, setViewState] = useState<{
@@ -17,6 +18,8 @@ const StudentManagement: React.FC = () => {
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
+
+  const [isAIConfigOpen, setIsAIConfigOpen] = useState(false);
 
   const handleSelectClass = (id: number, name: string) => 
     setViewState({ ...viewState, classId: id, className: name });
@@ -65,6 +68,13 @@ const StudentManagement: React.FC = () => {
                </div>
                <div>
                   <h1 className="text-2xl font-bold text-gray-800">Lớp {viewState.className}</h1>
+                  <button 
+                      onClick={() => setIsAIConfigOpen(true)}
+                      className="p-1.5 hover:bg-gray-200 rounded-full text-gray-500 transition-colors"
+                      title="Cấu hình AI cho lớp"
+                    >
+                      <Settings size={20} />
+                    </button>
                   <p className="text-gray-500 text-sm">Quản lý danh sách và phân tích học tập</p>
                </div>
             </div>
@@ -98,6 +108,12 @@ const StudentManagement: React.FC = () => {
             </div>
           </div>
         </div>
+        <AIConfigModal 
+          isOpen={isAIConfigOpen}
+          onClose={() => setIsAIConfigOpen(false)}
+          classId={viewState.classId}
+          userRole="teacher" // Mặc định ở view quản lý lớp là teacher
+        />
       </div>
     );
   }

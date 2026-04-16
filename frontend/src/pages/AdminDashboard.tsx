@@ -4,13 +4,13 @@ import {
   BookOpen,
   MessageSquare,
   Activity,
-  Settings,
+  // Settings,
   LayoutDashboard,
   ShieldCheck,
   GraduationCap,
   Loader2
 } from 'lucide-react';
-import AIConfigModal from '../components/AIConfigModal';
+// import AIConfigModal from '../components/AIConfigModal';
 import UserManagement from '../components/User/UserManagement';
 import DifficultTopicsCard from '../components/Report/DifficultTopicsCard';
 import type { UserAccount } from '../components/User/UserManagement';
@@ -32,15 +32,15 @@ type StatItem = {
 const AdminDashboard: React.FC = () => {
   const [activeView, setActiveView] = useState<'dashboard' | 'teacher_mgmt' | 'student_mgmt'>('dashboard');
   const [isMockMode, setIsMockMode] = useState(true);
-  const [isModalOpen, setIsModalOpen] = useState(false);
+  // const [isModalOpen, setIsModalOpen] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const [displayUsers, setDisplayUsers] = useState<UserAccount[]>([]);
-  const [aiConfig, setAiConfig] = useState({
-    detailLevel: 3,
-    promptFrequency: 2,
-    difficulty: 2
-  });
+  // const [aiConfig, setAiConfig] = useState({
+  //   detailLevel: 3,
+  //   promptFrequency: 2,
+  //   difficulty: 2
+  // });
 
   const [mockUserStore, setMockUserStore] = useState<UserAccount[]>([
     { id: 1, username: 'annv_std', full_name: 'Nguyễn Văn An', email: 'an.nv@gmail.com', role: 'student', is_active: true, created_at: '2026-01-15T08:00:00Z' },
@@ -127,7 +127,7 @@ const AdminDashboard: React.FC = () => {
                 <button onClick={() => setIsMockMode(true)} className={`px-3 py-1.5 rounded-lg text-[10px] font-black transition-all ${isMockMode ? 'bg-white text-indigo-600 shadow-sm' : 'text-gray-500'}`}>MOCK</button>
                 <button onClick={() => setIsMockMode(false)} className={`px-3 py-1.5 rounded-lg text-[10px] font-black transition-all ${!isMockMode ? 'bg-white text-green-600 shadow-sm' : 'text-gray-500'}`}>REAL API</button>
               </div>
-              <button onClick={() => setIsModalOpen(true)} className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg shadow-sm transition-all"><Settings size={20} /> Cấu hình AI</button>
+              {/* <button onClick={() => setIsModalOpen(true)} className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg shadow-sm transition-all"><Settings size={20} /> Cấu hình AI</button> */}
             </div>
           </div>
 
@@ -173,13 +173,13 @@ const AdminDashboard: React.FC = () => {
         </div>
       )}
 
-      <AIConfigModal
+      {/* <AIConfigModal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
         config={aiConfig}
         setConfig={setAiConfig}
         onSave={() => { alert("Cập nhật thành công!"); setIsModalOpen(false); }}
-      />
+      /> */}
     </div>
   );
 };

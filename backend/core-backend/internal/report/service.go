@@ -12,6 +12,7 @@ type ReportService interface {
 	GetTopicReport(topicID uint, classID uint) (*TopicReportResponse, error)
 	GetTopHardestTopics(classID *uint, gradeLevel *uint) ([]HardestTopicResponse, error)
 	GetTopicContext(idStr string) (map[string]interface{}, error)
+	GetStudentChart(studentID uint) (*StudentChartResponse, error)
 }
 
 type Service struct {
@@ -124,7 +125,6 @@ func (s *Service) GetTopicContext(idStr string) (map[string]interface{}, error) 
 			"grade":        6,
 			"instructions": "Học sinh chưa chọn chủ đề cụ thể. Hãy tạo một bài tập toán lớp 6 ngẫu nhiên.",
 		}, nil
-		// Thay vì return err (gây 404), ta trả về một context "vạn năng" để AI vẫn chạy được.
 	}
 
 	topic, err := s.repo.GetTopicByID(uint(id))
@@ -139,4 +139,60 @@ func (s *Service) GetTopicContext(idStr string) (map[string]interface{}, error) 
 		"grade":        topic.GradeLevel,
 		"instructions": "Sử dụng dấu $ cho công thức LaTeX trong dòng và $$ cho khối. Trả về kết quả dưới dạng JSON có trường content và solution.",
 	}, nil
+}
+
+func (s *Service) GetStudentChart(studentID uint) (*StudentChartResponse, error) {
+	data, err := s.repo.GetStudentChartData(studentID)
+	if err != nil {
+		return nil, err
+	}
+
+	res := &StudentChartResponse{
+		SevenDays:  []ProgressData{},
+		OneMonth:   []ProgressData{},
+		FiveMonths: []ProgressData{},
+	}
+
+	// Helper map để gom nhóm theo tháng
+	monthMap := make(map[string][]float64)
+
+	now := time.Now()
+	sevenDaysAgo := now.AddDate(0, 0, -7)
+	oneMonthAgo := now.AddDate(0, -1, 0)
+
+	for _, p := range data {
+		// 1. Xử lý 7 ngày (Hiển thị Thứ hoặc Ngày)
+		if p.RecordedAt.After(sevenDaysAgo) {
+			res.SevenDays = append(res.SevenDays, ProgressData{
+				Name:  p.RecordedAt.Format("02/01"), // VD: 15/04
+				Score: p.MasteryScore * 100,         // Convert 0.9 -> 90
+			})
+		}
+
+		// 2. Xử lý 1 tháng (Gom theo tuần hoặc hiển thị ngày cách quãng)
+		if p.RecordedAt.After(oneMonthAgo) {
+			res.OneMonth = append(res.OneMonth, ProgressData{
+				Name:  p.RecordedAt.Format("02/01"),
+				Score: p.MasteryScore * 100,
+			})
+		}
+
+		// 3. Xử lý 5 tháng (Gom nhóm và tính trung bình theo tháng)
+		monthKey := p.RecordedAt.Format("Tháng 01")
+		monthMap[monthKey] = append(monthMap[monthKey], p.MasteryScore*100)
+	}
+
+	// Chuyển monthMap thành slice cho FiveMonths
+	for monthName, scores := range monthMap {
+		var avg float64
+		for _, s := range scores {
+			avg += s
+		}
+		res.FiveMonths = append(res.FiveMonths, ProgressData{
+			Name:  monthName,
+			Score: avg / float64(len(scores)),
+		})
+	}
+
+	return res, nil
 }

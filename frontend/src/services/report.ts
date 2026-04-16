@@ -1,42 +1,47 @@
-import api from './api'; // Import instance axios bạn đã tạo
+import api from './api';
 
-const REPORT_ENDPOINT = '/reports/hardest-topics';
+const REPORT_ENDPOINT = '/reports';
 
 const reportService = {
-
-  getHardestTopicsGlobal: async () => {
+  getStudentProgressChart: async (studentId: number | string) => {
     try {
-      const response = await api.get(REPORT_ENDPOINT);
-      return response.data;
+      const response = await api.get(`${REPORT_ENDPOINT}/students/${studentId}/chart`);
+      return response.data; // Trả về cấu trúc: { "7days": [...], "1month": [...], "5months": [...] }
     } catch (error) {
-      console.error("Error fetching global hardest topics:", error);
+      console.error(`Error fetching chart data for student ${studentId}:`, error);
       throw error;
     }
   },
 
-  getHardestTopicsByClass: async (classId: number | string): Promise<any> => {
+  getStudentProgressList: async (studentId: number | string) => {
     try {
-      const response = await api.get(REPORT_ENDPOINT, {
-        params: { class_id: classId }
-      });
+      const response = await api.get(`${REPORT_ENDPOINT}/students/${studentId}`);
       return response.data;
     } catch (error) {
-      console.error(`Error fetching hardest topics for class ${classId}:`, error);
+      console.error(`Error fetching progress list for student ${studentId}:`, error);
       throw error;
     }
   },
 
-  getHardestTopicsByGrade: async (gradeLevel: number | string): Promise<any> => {
+  getHardestTopics: async (filters?: { class_id?: number | string; grade_level?: number | string }) => {
     try {
-      const response = await api.get(REPORT_ENDPOINT, {
-        params: { grade_level: gradeLevel }
+      const response = await api.get(`${REPORT_ENDPOINT}/hardest-topics`, {
+        params: filters
       });
       return response.data;
     } catch (error) {
-      console.error(`Error fetching hardest topics for grade ${gradeLevel}:`, error);
+      console.error("Error fetching hardest topics:", error);
       throw error;
     }
-  }
+  },
+
+  getHardestTopicsGlobal: () => reportService.getHardestTopics(),
+  
+  getHardestTopicsByClass: (classId: number | string) => 
+    reportService.getHardestTopics({ class_id: classId }),
+
+  getHardestTopicsByGrade: (gradeLevel: number | string) => 
+    reportService.getHardestTopics({ grade_level: gradeLevel })
 };
 
 export default reportService;

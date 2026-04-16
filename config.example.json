@@ -18,7 +18,7 @@
   },
   "app": {
     "port": 8080,
-    "jwt_secret": "alskdjsadksjdkjk@!123",
+    "jwt_secret": "your_jwt_secret_here",
     "internal_service_key": "svc-go-ai-secret",
     "ai_service_url": "http://ai-service:8000",
     "ai_service_url_local": "http://localhost:8000"

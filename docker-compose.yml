@@ -60,7 +60,7 @@ services:
     ports:
       - "6543:5432" # open for testing with pgAdmin 4
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - ./postgres_data:/var/lib/postgresql/data
       - ./database/sql/postgres/migrations:/docker-entrypoint-initdb.d
     networks:
       - math-network

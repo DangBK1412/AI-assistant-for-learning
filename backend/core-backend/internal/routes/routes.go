@@ -174,6 +174,7 @@ func registerAITaskRoutes(routeGroup *gin.RouterGroup, service aitask.AITasksSer
 
 	ai.GET("/topic-context/:id", handler.GetTopicContext)
 	ai.POST("/callback-save", handler.AICallbackSave)
+	ai.GET("/config", handler.GetConfig)
 
 	ai_protected := ai.Group("/")
 	ai_protected.Use(
@@ -182,6 +183,7 @@ func registerAITaskRoutes(routeGroup *gin.RouterGroup, service aitask.AITasksSer
 	)
 	{
 		ai_protected.POST("/trigger-generate", handler.TriggerGenerate)
+		ai_protected.POST("/class-config", handler.UpdateClassConfig)
 	}
 }
 
@@ -196,6 +198,7 @@ func registerReportRoutes(routeGroup *gin.RouterGroup, service report.ReportServ
 	{
 		report_protected.GET("/topics/:id", handler.GetTopicReport)
 		report_protected.GET("/hardest-topics", handler.GetHardestTopics)
+		report_protected.GET("/students/:student_id/chart", handler.GetStudentChart)
 	}
 }
 

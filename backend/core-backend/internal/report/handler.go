@@ -82,3 +82,16 @@ func (h *Handler) GetHardestTopics(c *gin.Context) {
 		"data": results,
 	})
 }
+
+// GET reports/students/:student_id
+func (h *Handler) GetStudentChart(c *gin.Context) {
+	studentID, _ := strconv.ParseUint(c.Param("student_id"), 10, 32)
+
+	chartData, err := h.service.GetStudentChart(uint(studentID))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, chartData)
+}

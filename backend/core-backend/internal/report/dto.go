@@ -2,7 +2,6 @@ package report
 
 import (
 	"time"
-
 )
 
 type TopicReportResponse struct {
@@ -35,11 +34,22 @@ type StudentShortInfo struct {
 }
 
 type HardestTopicResponse struct {
-    TopicID      uint    `json:"topic_id"`
-    TopicName    string  `json:"topic_name"`
-    GradeLevel   uint    `json:"grade_level"`
-    ClassName    string  `json:"class_name,omitempty"`
-    TotalUser    int64   `json:"total_user"`
-    TotalMistake int64   `json:"total_mistake"`
-    TopMistake   string  `json:"top_mistake"`
+	TopicID      uint   `json:"topic_id"`
+	TopicName    string `json:"topic_name"`
+	GradeLevel   uint   `json:"grade_level"`
+	ClassName    string `json:"class_name,omitempty"`
+	TotalUser    int64  `json:"total_user"`
+	TotalMistake int64  `json:"total_mistake"`
+	TopMistake   string `json:"top_mistake"`
+}
+
+type ProgressData struct {
+	Name  string  `json:"name"`
+	Score float64 `json:"score"`
+}
+
+type StudentChartResponse struct {
+	SevenDays  []ProgressData `json:"7days"`
+	OneMonth   []ProgressData `json:"1month"`
+	FiveMonths []ProgressData `json:"5months"`
 }

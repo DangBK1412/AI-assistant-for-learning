@@ -196,6 +196,25 @@ CREATE TABLE ai_feedbacks (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE ai_configs (
+    id SERIAL PRIMARY KEY,
+    -- Liên kết với student để lưu mặc định hoặc chat_session để lưu riêng cho từng phòng chat
+    student_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    class_id INTEGER REFERENCES classes(id) ON DELETE SET NULL,
+    
+    -- Các thông số tương ứng với UI Slider (Bậc 1-5)
+    detail_level INTEGER DEFAULT 3 CHECK (detail_level BETWEEN 1 AND 5),
+    prompt_frequency INTEGER DEFAULT 3 CHECK (prompt_frequency BETWEEN 1 AND 5),
+    difficulty_level INTEGER DEFAULT 2 CHECK (difficulty_level BETWEEN 1 AND 5),
+    
+    is_active BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    
+    -- Đảm bảo mỗi học sinh có 1 bộ config cho mỗi lớp học
+    UNIQUE(student_id, class_id)
+);
+
 -- =========================
 -- INDEXES & TRIGGERS
 -- =========================
@@ -225,3 +244,6 @@ CREATE TRIGGER update_chats_modtime BEFORE UPDATE ON chat_sessions FOR EACH ROW 
 CREATE TRIGGER update_messages_modtime BEFORE UPDATE ON messages FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
 CREATE TRIGGER update_feedbacks_modtime BEFORE UPDATE ON ai_feedbacks FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
 CREATE TRIGGER update_topics_modtime BEFORE UPDATE ON topics FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
+CREATE TRIGGER update_ai_configs_modtime 
+BEFORE UPDATE ON ai_configs 
+FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();

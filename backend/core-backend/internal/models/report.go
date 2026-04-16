@@ -22,16 +22,13 @@ type Topic struct {
 }
 
 type StudentProgress struct {
-	ID                  uint      `gorm:"primaryKey" json:"id"`
-	StudentID           uint      `gorm:"not null" json:"student_id"`
-	TopicID             uint      `gorm:"not null" json:"topic_id"`
-	LastInteractionAt   time.Time `json:"last_interaction_at"`
-	MasteryScore        float64   `gorm:"default:0.0" json:"mastery_score"`
-	TotalProblemsSolved int       `gorm:"default:0" json:"total_problems_solved"`
-	CreatedAt           time.Time `gorm:"default:CURRENT_TIMESTAMP" json:"created_at"`
-	UpdatedAt           time.Time `gorm:"default:CURRENT_TIMESTAMP" json:"updated_at"`
+	ID           uint      `gorm:"primaryKey;autoIncrement" json:"id"`
+	StudentID    uint      `gorm:"not null;uniqueIndex:idx_student_topic_date" json:"student_id"`
+	TopicID      uint      `gorm:"not null;uniqueIndex:idx_student_topic_date" json:"topic_id"`
+	MasteryScore float64   `gorm:"type:float;default:0.0" json:"mastery_score"`
+	RecordedAt   time.Time `gorm:"type:date;default:CURRENT_DATE;uniqueIndex:idx_student_topic_date" json:"recorded_at"`
 
 	// Relationships
-	Student User  `gorm:"foreignKey:StudentID" json:"student,omitempty"`
-	Topic   Topic `gorm:"foreignKey:TopicID" json:"topic,omitempty"`
+	Student *User  `gorm:"foreignKey:StudentID;constraint:OnDelete:CASCADE" json:"student,omitempty"`
+	Topic   *Topic `gorm:"foreignKey:TopicID;constraint:OnDelete:CASCADE" json:"topic,omitempty"`
 }
