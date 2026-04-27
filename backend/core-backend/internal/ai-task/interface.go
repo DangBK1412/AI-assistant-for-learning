@@ -25,8 +25,8 @@ type AITasksService interface {
 	SaveGeneratedQuestion(q *models.Question) error
 	GetReportService() report.ReportService
 	GetChatService() chat.ChatService
-	GetStudentConfig(studentID uint, classID *uint) (*models.AIConfig, error)
-	GetEffectiveConfig(studentID, classID uint) (*models.AIConfig, error)
+	// GetStudentConfig(classID *uint) (*models.AIConfig, error)
+	GetEffectiveConfig(classID uint) (*models.AIConfig, error)
 	UpdateClassConfig(teacherID uint, config *models.AIConfig) error
 	BuildSystemPrompt(config *models.AIConfig) string
 	MapDifficultyToTemp(level int) float64

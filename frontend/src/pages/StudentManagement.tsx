@@ -61,23 +61,24 @@ const StudentManagement: React.FC = () => {
     return (
       <div className="bg-gray-50 min-h-screen">
         <div className="p-8 space-y-8">
-          <div className="flex items-center justify-between mb-2">
+          <div className="flex items-center justify-between mb-6">
             <div className="flex items-center gap-3">
                <div className="p-2 bg-indigo-100 rounded-lg text-indigo-600">
                   <LayoutGrid size={24} />
                </div>
                <div>
                   <h1 className="text-2xl font-bold text-gray-800">Lớp {viewState.className}</h1>
-                  <button 
-                      onClick={() => setIsAIConfigOpen(true)}
-                      className="p-1.5 hover:bg-gray-200 rounded-full text-gray-500 transition-colors"
-                      title="Cấu hình AI cho lớp"
-                    >
-                      <Settings size={20} />
-                    </button>
                   <p className="text-gray-500 text-sm">Quản lý danh sách và phân tích học tập</p>
                </div>
             </div>
+            <button 
+              onClick={() => setIsAIConfigOpen(true)}
+              className="flex items-center gap-2 bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-600 hover:to-emerald-700 text-white px-4 py-2 rounded-lg font-semibold transition-all shadow-md active:scale-95"
+              title="Cấu hình AI cho lớp"
+            >
+              <Settings size={18} />
+              <span>Cấu hình AI</span>
+            </button>
           </div>
 
           <div className="grid grid-cols-1 xl:grid-cols-3 gap-8">

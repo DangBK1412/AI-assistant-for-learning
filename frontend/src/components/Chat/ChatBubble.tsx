@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Bot, User, ThumbsUp, ThumbsDown, MessageSquare, Send } from 'lucide-react';
 import { useTypewriter } from '../../hooks/useTypewriter';
 import MarkdownRenderer from '../MarkdownRenderer';
@@ -21,28 +21,31 @@ const ChatBubble: React.FC<ChatBubbleProps> = ({ msg, onFeedback, onImageClick, 
     const [selectedOption, setSelectedOption] = useState<number | null>(null);
     
     const wasStreamingRef = useRef(msg.isStreaming);
-    const [hasAnimated, setHasAnimated] = useState(false);
+    // const [hasAnimated, setHasAnimated] = useState(false);
 
     // Xử lý hiệu ứng máy đánh chữ
     if (msg.isStreaming && !wasStreamingRef.current) {
         wasStreamingRef.current = true;
     }
-    const shouldAnimate = !isUser && !msg.isStreaming && !hasAnimated && wasStreamingRef.current && !voted;
+    // const shouldAnimate = !isUser && !msg.isStreaming && !hasAnimated && !voted;
+    const shouldAnimate = false; // Tạm tắt hiệu ứng gõ chữ để tránh lỗi hiển thị khi stream, sẽ cần giải pháp khác để xử lý mượt mà hơn trong tương lai
+    
     const animatedText = useTypewriter(msg.text ?? '', 10, shouldAnimate);
 
-    useEffect(() => {
-        if (!wasStreamingRef.current && !isUser) setHasAnimated(true);
-        if (animatedText === msg.text && msg.text !== '') setHasAnimated(true);
-    }, [animatedText, msg.text, isUser]);
+    // useEffect(() => {
+    //     if (animatedText === msg.text || msg.isStreaming) {
+    //         setHasAnimated(true);
+    //     }
+    // }, [animatedText, msg.text, msg.isStreaming]);
 
-    const displayContent = msg.isStreaming ? msg.text : (hasAnimated ? msg.text : animatedText);
+    const displayContent = msg.isStreaming ? (msg.text || '') : (shouldAnimate ? animatedText : (msg.text || ''));
 
     // --- LOGIC FEEDBACK ---
     const handleVote = async (type: 'up' | 'down') => {
         if (voted === type) return; 
         
         setVoted(type);
-        setHasAnimated(true); 
+        // setHasAnimated(true); 
 
         if (type === 'up') {
             try {

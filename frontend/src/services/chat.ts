@@ -90,88 +90,87 @@ export const chatService = {
     return response.data; // backend return Object Session
   },
 
-  sendMessageStream: async (
-    sessionId: number,
-    content: string,
-    isGenMode: boolean = false,
-    onChunk: (chunk: string) => void,
-    onDone: () => void,
-    onError: (err: any) => void
-  ) => {
-    try {
-      const token = Cookies.get('token');
-      const response = await fetch(`${API_URL}/chat-sessions/${sessionId}/messages`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ content, is_gen_mode: isGenMode })
-      });
+  // services/chat.ts
+async sendMessageStream(
+  sessionId: number,
+  content: string,
+  genMode: boolean,
+  onChunk: (chunk: string) => void,
+  onDone: () => void,
+  onError: (err: any) => void
+) {
+  try {
+    const token = Cookies.get('token');
+    const response = await fetch(`${API_URL}/chat-sessions/${sessionId}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+      body: JSON.stringify({ content, is_gen_mode: genMode }),
+    });
 
-      if (response.status === 202) {
-        const result = await response.json();
-        onChunk(result.message || "Hệ thống đang khởi tạo bài tập...");
+    const reader = response.body?.getReader();
+    const decoder = new TextDecoder();
+    let buffer = ""; // BIẾN QUAN TRỌNG: Lưu trữ phần dư của chunk trước
+
+    if (!reader) return;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) {
         onDone();
-        return;
+        break;
       }
 
-      if (!response.body) throw new Error("No response body from server");
+      // Cộng dồn dữ liệu mới vào buffer
+      buffer += decoder.decode(value, { stream: true });
 
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder("utf-8");
-      let leftover = "";
+      // Chia buffer thành các dòng dựa trên ký tự xuống dòng của SSE (\n\n)
+      const lines = buffer.split('\n');
 
-      while (true) {
-        const { value, done } = await reader.read();
+      // Giữ lại phần tử cuối cùng vì có thể nó chưa kết thúc dòng (dòng bị cắt đôi)
+      buffer = lines.pop() || "";
 
-        if (done) {
-          const finalChunk = decoder.decode();
-          const finalCombined = leftover + finalChunk;
-          if (finalCombined.trim().startsWith('data: ')) {
-            try {
-              const dataContent = finalCombined.replace('data: ', '').trim();
-              if (dataContent !== '[DONE]') {
-                const json = JSON.parse(dataContent);
-                if (json.content) onChunk(json.content);
-              }
-            } catch (e) { }
-          }
-          break;
+      for (const line of lines) {
+        const trimmedLine = line.trim();
+        if (!trimmedLine || !trimmedLine.startsWith('data: ')) continue;
+
+        const dataStr = trimmedLine.replace('data: ', '').trim();
+
+        if (dataStr === '[DONE]') {
+          onDone();
+          return;
         }
 
-        const chunk = decoder.decode(value, { stream: true });
-        const lines = (leftover + chunk).split('\n');
-
-        leftover = lines.pop() || "";
-
-        for (const line of lines) {
-          const trimmedLine = line.trim();
-          if (!trimmedLine || !trimmedLine.startsWith('data: ')) continue;
-
-          const dataContent = trimmedLine.replace('data: ', '').trim();
-
-          if (dataContent === '[DONE]') {
-            onDone();
-            return;
-          }
-
-          try {
-            const json = JSON.parse(dataContent);
-            if (json.content) {
-              onChunk(json.content);
-            } else if (json.error) {
-              onError(json.error);
-            }
-          } catch (e) {
-            console.warn("Could not parse stream line:", dataContent);
-          }
+        // Sửa đoạn xử lý bên trong vòng lặp for (const line of lines)
+      try {
+        const parsed = JSON.parse(dataStr);
+        
+        // 1. Chỉ nhận content khi status là streaming
+        if (parsed.status === 'streaming' && typeof parsed.content === 'string') {
+          onChunk(parsed.content);
         }
+
+        // 2. Xử lý khi hoàn tất (Lấy message_id hoặc ghi đè nội dung sạch nếu cần)
+        if (parsed.status === 'completed') {
+          console.log("Generation completed with ID:", parsed.message_id);
+          // Bạn có thể truyền message_id vào onDone nếu cần
+          onDone(); 
+          return;
+        }
+
+        // 3. Xử lý lỗi từ Backend
+        if (parsed.status === 'error') {
+          onError(parsed.content || "Lỗi từ server AI");
+          return;
+        }
+      } catch (e) {
+        console.error("Lỗi parse dữ liệu SSE:", dataStr);
       }
-    } catch (err) {
-      onError(err);
+      }
     }
-  },
+  } catch (error) {
+    onError(error);
+  }
+},
 
   uploadMathImage: async (file: File): Promise<ChatResponse> => {
     const formData = new FormData();

@@ -8,7 +8,7 @@ app = FastAPI(
 )
 
 app.include_router(chat.router)
-app.include_router(report.router)
+# app.include_router(report.router)
 
 @app.get("/health")
 async def health_check():

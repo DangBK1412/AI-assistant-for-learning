@@ -91,7 +91,7 @@ CREATE TABLE document_chunks (
     id SERIAL PRIMARY KEY,
     document_id INTEGER REFERENCES documents(id) ON DELETE CASCADE,
     content TEXT NOT NULL,                -- Đoạn text thô (chứa LaTeX)
-    embedding VECTOR(768),                -- Khớp với model Sentence-BERT (768 chiều)
+    embedding VECTOR(768),                
     page_number INTEGER,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
@@ -111,9 +111,9 @@ CREATE TABLE topics (
 CREATE TABLE questions (
     id SERIAL PRIMARY KEY,
     topic_id INTEGER REFERENCES topics(id),
-    content TEXT NOT NULL,               -- Đề bài (LaTeX)
+    content TEXT NOT NULL,               
     difficulty VARCHAR(20) CHECK (difficulty IN ('easy', 'medium', 'hard')),
-    solution TEXT,                       -- Lời giải chi tiết
+    solution TEXT,                       
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
@@ -185,11 +185,10 @@ CREATE TABLE ai_feedbacks (
     rating INTEGER CHECK (rating BETWEEN 1 AND 5),               -- Đánh giá sao (1-5)
     comment TEXT,                                                -- Góp ý chi tiết từ người dùng
     
-    -- Trạng thái duyệt thay đổi (Dành cho Admin/Teacher kiểm soát chất lượng AI)
     review_status VARCHAR(20) DEFAULT 'pending' CHECK (
         review_status IN ('pending', 'reviewed', 'ignored', 'applied')
     ),
-    reviewer_note TEXT,                                          -- Ghi chú của người duyệt
+    reviewer_note TEXT,
     reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
     
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -198,27 +197,20 @@ CREATE TABLE ai_feedbacks (
 
 CREATE TABLE ai_configs (
     id SERIAL PRIMARY KEY,
-    -- Liên kết với student để lưu mặc định hoặc chat_session để lưu riêng cho từng phòng chat
-    student_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    class_id INTEGER REFERENCES classes(id) ON DELETE SET NULL,
+    class_id INTEGER NOT NULL UNIQUE REFERENCES classes(id) ON DELETE CASCADE,
     
-    -- Các thông số tương ứng với UI Slider (Bậc 1-5)
     detail_level INTEGER DEFAULT 3 CHECK (detail_level BETWEEN 1 AND 5),
     prompt_frequency INTEGER DEFAULT 3 CHECK (prompt_frequency BETWEEN 1 AND 5),
     difficulty_level INTEGER DEFAULT 2 CHECK (difficulty_level BETWEEN 1 AND 5),
     
     is_active BOOLEAN DEFAULT TRUE,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    
-    -- Đảm bảo mỗi học sinh có 1 bộ config cho mỗi lớp học
-    UNIQUE(student_id, class_id)
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 -- =========================
 -- INDEXES & TRIGGERS
 -- =========================
--- Index cho Vector Search (Cực kỳ quan trọng cho hiệu năng RAG)
 CREATE INDEX idx_chunks_vector_hnsw ON document_chunks 
 USING hnsw (embedding vector_cosine_ops);
 
@@ -235,7 +227,6 @@ CREATE INDEX idx_feedback_status ON ai_feedbacks(review_status);
 CREATE INDEX idx_progress_history_date ON student_progress(recorded_at);
 CREATE INDEX idx_progress_history_composite ON student_progress(student_id, recorded_at);
 
--- Áp dụng trigger cập nhật thời gian
 CREATE TRIGGER update_users_modtime BEFORE UPDATE ON users FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
 CREATE TRIGGER update_semesters_modtime BEFORE UPDATE ON semesters FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
 CREATE TRIGGER update_classes_modtime BEFORE UPDATE ON classes FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();

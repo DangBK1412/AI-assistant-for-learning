@@ -60,9 +60,9 @@ def get_model():
 app = Celery("ai_tasks", broker=CELERY_BROKER)
 app.conf.update(
     broker_connection_retry_on_startup=True,
-    worker_prefetch_multiplier=1, # Chỉ lấy 1 task mỗi lần
-    task_acks_late=True,          # Chỉ xác nhận đã xong khi chạy thực sự xong
-    worker_concurrency=1          # RẤT QUAN TRỌNG: Chỉ chạy 1 task AI cùng lúc để bảo vệ VRAM 4GB
+    worker_prefetch_multiplier=1,
+    task_acks_late=True,
+    worker_concurrency=1
 )
 
 def clean_text(text):
@@ -175,27 +175,61 @@ def generate_math_question(self, topic_id: int, difficulty: str, session_id: int
                 if chunk:
                     full_content += chunk
                     redis_client.publish(channel_name, json.dumps({
-                        "content": chunk, "status": "streaming", "role": "assistant"
-                    }))
+                        "content": chunk,
+                        "status": "streaming", 
+                        "role": "assistant"
+                    }, ensure_ascii=False))
             
-            # 3. Save Callback
+            content_to_save = full_content
+            solution_to_save = "TBD"
+
+            # 3. Parsing sau khi kết thúc stream
+            try:
+                clean_json = re.sub(r'^```json\s*|\s*```$', '', full_content.strip(), flags=re.MULTILINE)
+                data = json.loads(clean_json)
+                content_to_save = data.get("content", full_content)
+                solution_to_save = data.get("solution", "TBD")
+            except (json.JSONDecodeError, TypeError):
+                content_match = re.search(r'"content":\s*"(.*?)(?<!\\)"', full_content, re.DOTALL)
+                solution_match = re.search(r'"solution":\s*"(.*?)(?<!\\)"', full_content, re.DOTALL)
+                
+                if content_match:
+                    content_to_save = content_match.group(1)
+                if solution_match:
+                    solution_to_save = solution_match.group(1)
+
+            # json.dumps() trong httpx sẽ tự escape đúng cách khi gửi HTTP.
+            # Việc replace thủ công làm hỏng các lệnh LaTeX như \frac, \sqrt, \begin.
+            content_to_save = content_to_save.strip()
+            solution_to_save = solution_to_save.strip()
+
+            # 4. Gửi Save Callback
             save_payload = {
-                "session_id": int(session_id), "topic_id": int(topic_id),
-                "user_content": user_content, "content": full_content,
-                "solution": "TBD", "difficulty": difficulty, "is_final_gen": True 
+                "session_id": int(session_id),
+                "topic_id": int(topic_id),
+                "user_content": user_content,
+                "content": content_to_save if content_to_save else full_content,
+                "solution": solution_to_save,
+                "difficulty": difficulty,
+                "is_final_gen": True 
             }
+            # httpx với json= tự gọi json.dumps, escape đúng chuẩn
             callback_res = await client.post(f"{GO_API_URL}/callback-save", json=save_payload)
             callback_res.raise_for_status()
+            new_message_id = callback_res.json().get("id")
             
-            # 4. Finalize
+            # 5. Finalize
             redis_client.publish(channel_name, json.dumps({
-                "status": "completed", "message_id": callback_res.json().get("id"), "content": ""
+                "status": "completed", 
+                "message_id": new_message_id,
+                "content": ""
             }))
             redis_client.publish(channel_name, "[DONE]")
 
     try:
         return async_to_sync(_handle_generation)()
     except Exception as e:
+        print(f"Error in generate_math_question: {str(e)}")
         redis_client.publish(f"chat_stream_{session_id}", json.dumps({"status": "error", "content": "Lỗi tạo đề."}))
         redis_client.publish(f"chat_stream_{session_id}", "[DONE]")
         raise self.retry(exc=e, countdown=10)

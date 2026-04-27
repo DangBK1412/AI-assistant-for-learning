@@ -61,22 +61,37 @@ func (h *Handler) SendMessage(c *gin.Context) {
 				return false
 			}
 
-			var finalMsg string
-			// Nếu data đã là JSON (từ Redis hoặc ProcessMessageWithDetection)
-			if strings.HasPrefix(data, "{") {
-				finalMsg = data
-			} else if strings.HasPrefix(data, "data: ") {
-				// Trường hợp Service gửi kèm prefix "data: "
-				finalMsg = strings.TrimPrefix(data, "data: ")
+			var rawText string
+
+			// Kiểm tra xem Service có gửi kèm prefix "data: " không
+			cleanData := strings.TrimPrefix(data, "data: ")
+
+			// Thử parse JSON vì Service của bạn có vẻ đang gửi JSON vào channel
+			var temp map[string]interface{}
+			if err := json.Unmarshal([]byte(cleanData), &temp); err == nil {
+				if val, ok := temp["content"].(string); ok {
+					rawText = val // Lấy được chữ "bài", "tập", hoặc dấu "\"
+				} else {
+					rawText = cleanData // Trường hợp JSON không có trường content
+				}
 			} else {
-				// Text thô -> Bọc JSON chuẩn role assistant
-				msg := map[string]string{"content": data, "role": "assistant"}
-				b, _ := json.Marshal(msg)
-				finalMsg = string(b)
+				rawText = cleanData // Trường hợp Service gửi text thuần vào channel
 			}
 
-			// format SSE: data: <json>\n\n
-			fmt.Fprintf(w, "data: %s\n\n", strings.TrimSpace(finalMsg))
+			msg := StreamResponse{
+				Content: rawText,
+				Role:    "assistant",
+				Status:  "streaming",
+			}
+
+			jsonData, err := json.Marshal(msg)
+			if err != nil {
+				return true // Bỏ qua chunk lỗi này
+			}
+
+			// 3. GỬI ĐÚNG FORMAT SSE
+			// Phải có 2 dấu xuống dòng \n\n ở cuối mỗi event
+			fmt.Fprintf(w, "data: %s\n\n", jsonData)
 
 			if flusher, ok := w.(http.Flusher); ok {
 				flusher.Flush()

@@ -56,7 +56,7 @@ const StudentDetailView: React.FC<StudentDetailViewProps> = ({ studentId, full_n
         </div>
 
         <div className="lg:col-span-2 space-y-6">
-          <StudentProgressChart />
+          <StudentProgressChart studentId={studentId} />
           
           <div className="bg-white p-6 rounded-xl border border-gray-100 shadow-sm">
             <h3 className="font-bold mb-4 text-gray-900 flex items-center gap-2.5">

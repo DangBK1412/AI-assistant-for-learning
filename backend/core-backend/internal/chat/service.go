@@ -3,12 +3,12 @@ package chat
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log"
+	"mime/multipart"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -24,7 +24,8 @@ import (
 	"github.com/gomodule/redigo/redis"
 )
 
-var milestoneRe = regexp.MustCompile(`(?i)(bài\s*\d+|câu\s*\d+|x\s*=|đáp án|kết quả|bằng|(?:\d+[\+\-\*\/])+\d+\s*=)`)
+var milestoneRe = regexp.MustCompile(
+	`(?i)(đáp án|kết quả|em làm được|bài \d+|câu \d+|giải xong)`)
 
 type ChatService interface {
 	ProcessMessageStream(sessionID, studentID, classID uint, content string, dataChan chan<- string, isGenMode bool) error
@@ -49,7 +50,7 @@ type ChatService interface {
 }
 
 type AIConfigProvider interface {
-	GetEffectiveConfig(studentID, classID uint) (*models.AIConfig, error)
+	GetEffectiveConfig(classID uint) (*models.AIConfig, error)
 	BuildSystemPrompt(config *models.AIConfig) string
 	MapDifficultyToTemp(level int) float64
 }
@@ -107,202 +108,126 @@ func (s *Service) GetRepo() ChatRepository {
 	return s.repo
 }
 
-// func (s *Service) CallPythonAIStream(prompt string, w io.Writer) error {
-// 	reqBody := map[string]interface{}{
-// 		"model":       "qwen2.5:3b",
-// 		"messages":    []map[string]string{{"role": "user", "content": prompt}},
-// 		"temperature": 0.7,
-// 		"max_tokens":  1024,
-// 		"stream":      true, // Bật stream cho Python
-// 	}
-
-// 	jsonData, _ := json.Marshal(reqBody)
-// 	url := fmt.Sprintf("%s/v1/chat/completions", s.AIServiceURL)
-
-// 	req, _ := http.NewRequest("POST", url, bytes.NewBuffer(jsonData))
-// 	req.Header.Set("Content-Type", "application/json")
-// 	if s.aiConfig != nil {
-// 		req.Header.Set("X-Internal-Key", s.InternalKey)
-// 	}
-
-// 	resp, err := s.HTTPClient.Do(req)
-// 	if err != nil {
-// 		return err
-// 	}
-// 	defer resp.Body.Close()
-
-// 	reader := bufio.NewReader(resp.Body)
-// 	for {
-// 		line, err := reader.ReadBytes('\n')
-// 		if err != nil {
-// 			if err == io.EOF {
-// 				break
-// 			}
-// 			return err
-// 		}
-
-// 		// Ghi trực tiếp dòng này xuống Response của Client (Frontend)
-// 		w.Write(line)
-
-// 		// Ép Go đẩy dữ liệu đi ngay (Flush)
-// 		if f, ok := w.(http.Flusher); ok {
-// 			f.Flush()
-// 		}
-// 	}
-// 	return nil
-// }
-
 func (s *Service) GetTopicIDBySession(sessionID uint) uint {
 	return s.repo.GetTopicIDBySession(sessionID)
 }
 
 func (s *Service) ProcessMessageStream(sessionID, studentID, classID uint, content string, dataChan chan<- string, isGenMode bool) error {
-	config, err := s.aiConfigService.GetEffectiveConfig(studentID, classID)
-	if err != nil {
-		log.Printf("Error getting AI config for student %d in class %d: %v. Using default config.", studentID, classID, err)
+	config, _ := s.aiConfigService.GetEffectiveConfig(classID)
+	var systemPrompt string
+	if isGenMode {
+		// Chế độ chấm bài — yêu cầu AI phân tích, KHÔNG ra đề mới
+		systemPrompt = `Bạn là giáo viên chấm bài. Học sinh vừa gửi đáp án bài tập.
+NHIỆM VỤ: Nhận xét từng câu trả lời, chỉ ra lỗi sai (nếu có), giải thích ngắn gọn.
+KHÔNG ra thêm bài tập mới. KHÔNG hỏi thêm câu hỏi. Chỉ nhận xét và chữa bài.`
+	} else {
+		systemPrompt = s.aiConfigService.BuildSystemPrompt(config)
 	}
-	// 2. Tạo System Prompt dựa trên cấu hình (Socrates, Chi tiết,...)
-	systemPrompt := s.aiConfigService.BuildSystemPrompt(config)
-
-	// 3. Tính toán Temperature dựa trên độ khó
 	temperature := 0.7
 	if config != nil {
 		temperature = s.aiConfigService.MapDifficultyToTemp(config.DifficultyLevel)
 	}
-	return s.repo.WithTransaction(func(txRepo ChatRepository) error {
 
-		userMsg := &models.Message{
-			SessionID:  sessionID,
-			SenderRole: "user",
-			Content:    content,
-		}
+	// --- BƯỚC 1: LƯU TIN NHẮN USER (TRANSACTION 1) ---
+	userMsg := &models.Message{
+		SessionID:  sessionID,
+		SenderRole: "user",
+		Content:    content,
+	}
+	// Sử dụng repo mặc định, không cần transaction kéo dài
+	if err := s.repo.SaveMessage(userMsg); err != nil {
+		return fmt.Errorf("failed to save user message: %w", err)
+	}
 
-		session := &models.ChatSession{
-			ID:        sessionID,
-			StudentID: studentID,
-			ClassID:   &classID,
-		}
-
-		const windowSize = 10
-		history, err := txRepo.(*Repository).GetLastMessages(sessionID, windowSize)
-		if err != nil {
-			log.Printf("Lỗi lấy context history: %v", err)
-		}
-
-		aiMessages := []map[string]string{
-			{
-				"role":    "system",
-				"content": systemPrompt,
-			},
-		}
-
-		for _, m := range history {
-			aiMessages = append(aiMessages, map[string]string{
-				"role":    m.SenderRole,
-				"content": m.Content,
-			})
-		}
-
+	// --- BƯỚC 2: CHUẨN BỊ CONTEXT ---
+	const windowSize = 10
+	history, _ := s.repo.GetLastMessages(sessionID, windowSize)
+	aiMessages := []map[string]string{
+		{"role": "system", "content": systemPrompt},
+	}
+	for _, m := range history {
 		aiMessages = append(aiMessages, map[string]string{
-			"role":    "user",
-			"content": content,
+			"role":    m.SenderRole,
+			"content": m.Content,
 		})
+	}
+	// Gửi trực tiếp content mới nhất vào messages
+	aiMessages = append(aiMessages, map[string]string{"role": "user", "content": content})
 
-		reqBody := map[string]interface{}{
-			"model":       "qwen2.5:3b",
-			"messages":    aiMessages,
-			"stream":      true,
-			"temperature": temperature,
-		}
-		jsonData, _ := json.Marshal(reqBody)
+	// --- BƯỚC 3: GỌI AI SERVICE (KHÔNG TRANSACTION) ---
+	reqBody := map[string]interface{}{
+		"model":       "qwen2.5:3b",
+		"messages":    aiMessages,
+		"stream":      true,
+		"temperature": temperature,
+	}
+	jsonData, _ := json.Marshal(reqBody)
 
-		req, err := http.NewRequestWithContext(
-			context.Background(),
-			"POST",
-			s.AIServiceURL+"/v1/chat/completions",
-			bytes.NewBuffer(jsonData),
-		)
+	req, err := http.NewRequest("POST", s.AIServiceURL+"/v1/chat/completions", bytes.NewBuffer(jsonData))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if s.InternalKey != "" {
+		req.Header.Set("X-Internal-Key", s.InternalKey)
+	}
+
+	resp, err := s.HTTPClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	// --- BƯỚC 4: ĐỌC STREAM VÀ GOM NỘI DUNG ---
+	reader := bufio.NewReader(resp.Body)
+	var fullContent bytes.Buffer // Dùng để lưu lại toàn bộ câu trả lời của AI
+
+	for {
+		line, err := reader.ReadString('\n')
 		if err != nil {
-			return fmt.Errorf("failed to create request: %w", err)
-		}
-
-		req.Header.Set("Content-Type", "application/json")
-		if s.InternalKey != "" {
-			req.Header.Set("X-Internal-Key", s.InternalKey)
-		}
-
-		resp, err := s.HTTPClient.Do(req)
-		if err != nil {
-			return fmt.Errorf("AI Service unreachable: %w", err)
-		}
-		defer resp.Body.Close()
-
-		if resp.StatusCode != http.StatusOK {
-			return fmt.Errorf("AI Service returned error status: %d", resp.StatusCode)
-		}
-
-		reader := bufio.NewReader(resp.Body)
-		var fullContent bytes.Buffer
-
-		for {
-			line, err := reader.ReadString('\n')
-			if err != nil {
-				if err == io.EOF {
-					break
-				}
-				// Nếu đứt stream giữa chừng, return error ở đây
-				// sẽ khiến Transaction ROLLBACK -> User Message sẽ không bị lưu rác.
-				return fmt.Errorf("stream read error: %w", err)
+			if err == io.EOF {
+				break
 			}
+			return err
+		}
 
-			line = strings.TrimSpace(line)
-			if line == "" {
-				continue
+		line = strings.TrimSpace(line)
+		if line == "" || line == "data: [DONE]" {
+			continue
+		}
+
+		if strings.HasPrefix(line, "data: ") {
+			dataStr := strings.TrimPrefix(line, "data: ")
+
+			var chunk struct {
+				Content string `json:"content"`
 			}
-
-			// Đẩy dữ liệu thô về channel cho Frontend thấy chữ chạy (Real-time)
-			dataChan <- line + "\n\n"
-
-			// Trích xuất content để gom vào bộ nhớ tạm
-			if strings.HasPrefix(line, "data: ") {
-				dataStr := strings.TrimPrefix(line, "data: ")
-				if dataStr == "[DONE]" {
-					break
-				}
-
-				var chunk struct {
-					Content string `json:"content"`
-				}
-				if err := json.Unmarshal([]byte(dataStr), &chunk); err == nil {
-					fullContent.WriteString(chunk.Content)
-				}
+			if err := json.Unmarshal([]byte(dataStr), &chunk); err == nil {
+				// ĐẨY RA CHANNEL CHO FRONTEND
+				dataChan <- chunk.Content
+				// GHI VÀO BUFFER ĐỂ LƯU DB
+				fullContent.WriteString(chunk.Content)
 			}
 		}
+	}
 
-		if fullContent.Len() == 0 {
-			return errors.New("AI service returned empty response")
-		}
-
-		if err := s.HandleUserMessage(txRepo, session, userMsg); err != nil {
-			return fmt.Errorf("failed to save user message at the end: %w", err)
-		}
-
+	// --- BƯỚC 5: LƯU TIN NHẮN ASSISTANT (TRANSACTION 2) ---
+	if fullContent.Len() > 0 {
 		aiMsg := &models.Message{
 			SessionID:  sessionID,
 			SenderRole: "assistant",
 			Content:    fullContent.String(),
 		}
-
-		if err := txRepo.SaveMessage(aiMsg); err != nil {
-			return fmt.Errorf("failed to save assistant message: %w", err)
+		if err := s.repo.SaveMessage(aiMsg); err != nil {
+			log.Printf("Lỗi lưu tin nhắn Assistant: %v", err)
 		}
 
 		if isGenMode {
 			s.triggerMasteryAnalysis(sessionID, studentID, content, fullContent.String())
 		}
+	}
 
-		return nil
-	})
+	return nil
 }
 
 func (s *Service) triggerMasteryAnalysis(sessionID, studentID uint, userContent, aiResponse string) {
@@ -377,17 +302,35 @@ func (s *Service) ProcessImageUpload(dto UploadImageDTO) (map[string]interface{}
 		return nil, fmt.Errorf("không thể lưu file: %v", err)
 	}
 
-	mockAI := map[string]interface{}{
-		"image_url":     path, // Storage sẽ trả về path như "/uploads/xxx.jpg"
-		"detected_text": "Giải phương trình $x^2 - 5x + 6 = 0$",
-		"solution":      "Phương trình có hai nghiệm: $x_1 = 2, x_2 = 3$",
-		"steps": []map[string]interface{}{
-			{"title": "Phân tích", "content": "Ta có $a=1, b=-5, c=6$"},
-			{"title": "Tính Delta", "content": "$\\Delta = (-5)^2 - 4 \\cdot 1 \\cdot 6 = 1$"},
-		},
+	dto.File.Seek(0, io.SeekStart)
+
+	// Tạo form-data để gửi sang Python
+	body := &bytes.Buffer{}
+	writer := multipart.NewWriter(body)
+	part, _ := writer.CreateFormFile("image", dto.FileHeader.Filename)
+	io.Copy(part, dto.File)
+	writer.Close()
+
+	// Gửi request sang Python AI Service
+	req, _ := http.NewRequest("POST", s.AIServiceURL+"/v1/chat/solve-image", body)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+
+	resp, err := s.HTTPClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("AI Service Error: %v", err)
+	}
+	defer resp.Body.Close()
+
+	// Parse kết quả từ Python
+	var aiResult map[string]interface{}
+	if err := json.NewDecoder(resp.Body).Decode(&aiResult); err != nil {
+		return nil, err
 	}
 
-	return mockAI, nil
+	// Gán thêm image_url để frontend hiển thị ảnh vừa upload
+	aiResult["image_url"] = path
+
+	return aiResult, nil
 }
 
 func (s *Service) GetUserChatHistory(studentID uint, role string, page, pageSize int) ([]models.Message, int64, error) {
@@ -455,7 +398,7 @@ func (s *Service) ProcessMessageWithDetection(sessionID uint, studentID uint, co
 			}
 
 			// Gọi AI phân loại
-			foundID := s.ClassifyTopic(content, topicListStr)
+			foundID := s.ClassifyTopic(content, topics)
 
 			if foundID != 0 {
 				topicID = foundID
@@ -611,10 +554,8 @@ func (s *Service) ListenRedisAndStream(sessionID uint, dataChan chan string) {
 			payload := string(v.Data)
 			if payload == "[DONE]" {
 				log.Printf("[Redis] Stream [DONE] for session %d", sessionID)
-				dataChan <- "data: [DONE]\n\n" // Tín hiệu kết thúc cho Frontend
-				return
+				return // return thôi — defer close(dataChan) ở caller sẽ xử lý
 			}
-			// Chuyển tiếp chunk từ Python sang dataChan của SSE
 			dataChan <- fmt.Sprintf("data: %s\n\n", payload)
 
 		case error:
@@ -624,49 +565,65 @@ func (s *Service) ListenRedisAndStream(sessionID uint, dataChan chan string) {
 	}
 }
 
-func (s *Service) ClassifyTopic(content string, topicList string) uint {
-	rawID, err := s.callPythonClassify(content, topicList)
+func (s *Service) ClassifyTopic(content string, topics []models.Topic) uint {
+	// Build topic list string
+	var sb strings.Builder
+	topicIDs := make(map[uint]bool)
+	for _, t := range topics {
+		sb.WriteString(fmt.Sprintf("%d. %s\n", t.ID, t.TopicName))
+		topicIDs[t.ID] = true
+	}
+
+	rawID, err := s.callPythonClassify(content, sb.String())
 	if err != nil {
+		log.Printf("[Classify] HTTP error: %v", err)
 		return 0
 	}
 
-	// Nếu Python trả về JSON là {"choices": [...]} thì rawID sẽ là nội dung Content
-	// Hãy dùng Regex bắt số nhưng ưu tiên số cuối cùng nếu có dạng "ID: 5"
+	log.Printf("[Classify] Raw AI response: %q", rawID)
+
 	re := regexp.MustCompile(`\d+`)
 	matches := re.FindAllString(rawID, -1)
 
-	if len(matches) > 0 {
-		// Lấy số cuối cùng trong chuỗi để tránh bắt nhầm số 1 ở nhãn "ID: 1"
-		lastMatch := matches[len(matches)-1]
-		id, _ := strconv.ParseUint(lastMatch, 10, 32)
-		return uint(id)
+	// Thử từng số từ đầu — số hợp lệ đầu tiên nằm trong danh sách topic
+	for _, m := range matches {
+		id, _ := strconv.ParseUint(m, 10, 32)
+		if topicIDs[uint(id)] {
+			log.Printf("[Classify] Valid topic ID found: %d", id)
+			return uint(id)
+		}
 	}
+
+	log.Printf("[Classify] No valid topic ID in response %q", rawID)
 	return 0
 }
 
 func (s *Service) callPythonClassify(userContent string, topicListStr string) (string, error) {
-	// 1. Chuẩn bị Prompt (giữ nguyên)
-	prompt := fmt.Sprintf(`[SYSTEM]: Bạn là máy phân loại dữ liệu.
-		[DANH SÁCH CHỦ ĐỀ]:
-		%s
-		[TIN NHẮN]: "%s"
-		[YÊU CẦU]: Chỉ trả về DUY NHẤT con số ID. Không giải thích, không thêm chữ. Ví dụ: "5"`,
-		topicListStr, userContent)
-	// 2. Tạo body request (giữ nguyên)
+	// Prompt gọn hơn - không lặp lại "ID:" nhiều lần để tránh confuse model nhỏ
+	prompt := fmt.Sprintf(
+		"Chọn chủ đề toán phù hợp nhất với câu sau. Chỉ trả về đúng 1 số nguyên.\n\nDanh sách:\n%s\n\nCâu: \"%s\"\n\nID:",
+		topicListStr, userContent,
+	)
+
 	requestBody, _ := json.Marshal(map[string]interface{}{
 		"prompt": prompt,
 		"model":  "qwen2.5:3b",
 	})
 
 	url := fmt.Sprintf("%s/v1/chat/classify", s.AIServiceURL)
-	// 3. Gửi request (Sửa localhost thành tên container nếu dùng Docker)
-	resp, err := http.Post(url, "application/json", bytes.NewBuffer(requestBody))
+	resp, err := s.HTTPClient.Post(url, "application/json", bytes.NewBuffer(requestBody))
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("classify HTTP error: %w", err)
 	}
 	defer resp.Body.Close()
 
-	// 4. Đọc và Parse kết quả bằng struct 'result'
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		return "", fmt.Errorf("classify returned %d: %s", resp.StatusCode, string(body))
+	}
+
+	bodyBytes, _ := io.ReadAll(resp.Body)
+
 	var result struct {
 		Choices []struct {
 			Message struct {
@@ -675,27 +632,18 @@ func (s *Service) callPythonClassify(userContent string, topicListStr string) (s
 		} `json:"choices"`
 	}
 
-	bodyBytes, _ := io.ReadAll(resp.Body)
-	log.Printf("Raw AI Classify Response: %s", string(bodyBytes))
-
-	if err := json.Unmarshal(bodyBytes, &result); err != nil {
-		return "", fmt.Errorf("unmarshal error: %v", err)
-	}
-
-	// 5. Kiểm tra dữ liệu trả về từ mảng Choices
-	if len(result.Choices) > 0 {
+	if err := json.Unmarshal(bodyBytes, &result); err == nil && len(result.Choices) > 0 {
 		return result.Choices[0].Message.Content, nil
 	}
 
-	return "", fmt.Errorf("AI response is empty")
+	return string(bodyBytes), nil
 }
 
 func (s *Service) isAnsweringExtended(sessionID uint) bool {
-	// Lấy 5 tin nhắn gần nhất để bao quát khoảng cách 2-3 tin
-	history, _ := s.repo.GetMessagesBySession(sessionID, 0, 5)
+	// Chỉ lấy 3 tin gần nhất thay vì 5
+	history, _ := s.repo.GetMessagesBySession(sessionID, 0, 3)
 
 	for _, m := range history {
-		// Nếu trong 5 tin gần nhất, AI có đưa ra một bài tập/câu hỏi
 		if m.SenderRole == "assistant" && s.containsExerciseKeywords(m.Content) {
 			return true
 		}

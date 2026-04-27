@@ -1,3 +1,4 @@
 .env
 .vscode
 config.json
+postgres_data

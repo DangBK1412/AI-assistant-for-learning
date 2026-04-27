@@ -32,3 +32,7 @@ type StudentProgress struct {
 	Student *User  `gorm:"foreignKey:StudentID;constraint:OnDelete:CASCADE" json:"student,omitempty"`
 	Topic   *Topic `gorm:"foreignKey:TopicID;constraint:OnDelete:CASCADE" json:"topic,omitempty"`
 }
+
+func (StudentProgress) TableName() string {
+	return "student_progress"
+}

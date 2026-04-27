@@ -38,23 +38,36 @@ func (r *Repository) GetByTopic(topicID uint, page, pageSize int) ([]models.Ques
 	})
 }
 
-func (r *Repository) GetConfig(studentID uint, classID *uint) (*models.AIConfig, error) {
-	var config models.AIConfig
-	db := r.db.Where("student_id = ?", studentID)
-	if classID != nil {
-		db = db.Where("class_id = ?", *classID)
-	} else {
-		db = db.Where("class_id IS NULL")
-	}
+// func (r *Repository) GetConfig(classID *uint) (*models.AIConfig, error) {
+// 	var config models.AIConfig
+// 	// db := r.db.Where("student_id = ?", studentID)
+// 	db := r.db.Where("class_id = ?", classID)
 
-	err := db.First(&config).Error
-	if err != nil {
-		return nil, err
-	}
-	return &config, nil
-}
+// 	if classID != nil {
+// 		db = db.Where("class_id IS NULL")
+// 	}
+
+// 	err := db.First(&config).Error
+// 	if err != nil {
+// 		return nil, err
+// 	}
+// 	return &config, nil
+// }
 
 func (r *Repository) UpsertConfig(config *models.AIConfig) error {
-	// Sử dụng tính năng OnConflict của GORM để tự động Update nếu trùng (student_id, class_id)
-	return r.db.Save(config).Error
+	return r.db.Exec(`
+        INSERT INTO ai_configs (class_id, detail_level, prompt_frequency, difficulty_level, is_active, created_at, updated_at)
+        VALUES (?, ?, ?, ?, true, NOW(), NOW())
+        ON CONFLICT (class_id) 
+        DO UPDATE SET
+            detail_level     = EXCLUDED.detail_level,
+            prompt_frequency = EXCLUDED.prompt_frequency,
+            difficulty_level = EXCLUDED.difficulty_level,
+            updated_at       = NOW()
+    `,
+		config.ClassID,
+		config.DetailLevel,
+		config.PromptFrequency,
+		config.DifficultyLevel,
+	).Error
 }

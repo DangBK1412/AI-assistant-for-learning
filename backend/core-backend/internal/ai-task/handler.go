@@ -135,15 +135,14 @@ func (h *Handler) AICallbackSave(c *gin.Context) {
 
 // GET /api/v1/ai/config?class_id=1
 func (h *Handler) GetConfig(c *gin.Context) {
-	// Giả sử bạn lấy studentID từ Middleware Auth
-	studentID := c.GetUint("userID")
+	// studentID := c.GetUint("userID")
 
 	var classIDPtr uint
 	if val, err := strconv.Atoi(c.Query("class_id")); err == nil {
 		classIDPtr = uint(val)
 	}
 
-	config, err := h.service.GetEffectiveConfig(studentID, classIDPtr)
+	config, err := h.service.GetEffectiveConfig(classIDPtr)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Không thể lấy cấu hình"})
 		return
@@ -153,14 +152,7 @@ func (h *Handler) GetConfig(c *gin.Context) {
 
 // POST /api/v1/ai/class-config
 func (h *Handler) UpdateClassConfig(c *gin.Context) {
-	// Lấy thông tin từ Middleware Auth (Phải là Teacher hoặc Admin)
-	userRole := c.GetString("userRole")
 	teacherID := c.GetUint("userID")
-
-	if userRole != "teacher" && userRole != "admin" {
-		c.JSON(http.StatusForbidden, gin.H{"error": "Chỉ giảng viên mới có quyền cập nhật cấu hình lớp"})
-		return
-	}
 
 	var payload struct {
 		ClassID         uint `json:"class_id" binding:"required"`
@@ -179,7 +171,7 @@ func (h *Handler) UpdateClassConfig(c *gin.Context) {
 		DetailLevel:     payload.DetailLevel,
 		PromptFrequency: payload.PromptFrequency,
 		DifficultyLevel: payload.DifficultyLevel,
-		StudentID:       0, // Đánh dấu đây là cấu hình cấp độ lớp
+		// StudentID:       0, // Đánh dấu đây là cấu hình cấp độ lớp
 	}
 
 	if err := h.service.UpdateClassConfig(teacherID, config); err != nil {

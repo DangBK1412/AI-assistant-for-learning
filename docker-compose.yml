@@ -60,7 +60,7 @@ services:
     ports:
       - "6543:5432" # open for testing with pgAdmin 4
     volumes:
-      - ./postgres_data:/var/lib/postgresql/data
+      - ./postgres_data:/var/lib/postgresql/data # nếu chạy test thì nên xóa volume này để chạy migration mới, nếu không sẽ bị lỗi do cấu trúc bảng đã thay đổi
       - ./database/sql/postgres/migrations:/docker-entrypoint-initdb.d
     networks:
       - math-network
