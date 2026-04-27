@@ -17,4 +17,6 @@ type StreamResponse struct {
     Content string `json:"content"`
     Role    string `json:"role"`
 	Status  string `json:"status,omitempty"` // "streaming", "done", "error"
+	InputTokens  int    `json:"input_tokens,omitempty"`
+    OutputTokens int    `json:"output_tokens,omitempty"`
 }

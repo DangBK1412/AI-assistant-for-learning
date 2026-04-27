@@ -61,36 +61,41 @@ func (h *Handler) SendMessage(c *gin.Context) {
 				return false
 			}
 
-			var rawText string
-
-			// Kiểm tra xem Service có gửi kèm prefix "data: " không
 			cleanData := strings.TrimPrefix(data, "data: ")
 
-			// Thử parse JSON vì Service của bạn có vẻ đang gửi JSON vào channel
+			var rawText string
+			var inputTokens, outputTokens int
+
 			var temp map[string]interface{}
 			if err := json.Unmarshal([]byte(cleanData), &temp); err == nil {
+				// Lấy Content
 				if val, ok := temp["content"].(string); ok {
-					rawText = val // Lấy được chữ "bài", "tập", hoặc dấu "\"
-				} else {
-					rawText = cleanData // Trường hợp JSON không có trường content
+					rawText = val
+				}
+
+				// Lấy InputTokens (ép kiểu an toàn từ float64 của encoding/json)
+				if it, ok := temp["input_tokens"].(float64); ok {
+					inputTokens = int(it)
+				}
+
+				// Lấy OutputTokens
+				if ot, ok := temp["output_tokens"].(float64); ok {
+					outputTokens = int(ot)
 				}
 			} else {
-				rawText = cleanData // Trường hợp Service gửi text thuần vào channel
+				// Nếu Service gửi text thuần không phải JSON
+				rawText = cleanData
 			}
 
 			msg := StreamResponse{
-				Content: rawText,
-				Role:    "assistant",
-				Status:  "streaming",
+				Content:      rawText,
+				Role:         "assistant",
+				Status:       "streaming",
+				InputTokens:  inputTokens,
+				OutputTokens: outputTokens,
 			}
 
-			jsonData, err := json.Marshal(msg)
-			if err != nil {
-				return true // Bỏ qua chunk lỗi này
-			}
-
-			// 3. GỬI ĐÚNG FORMAT SSE
-			// Phải có 2 dấu xuống dòng \n\n ở cuối mỗi event
+			jsonData, _ := json.Marshal(msg)
 			fmt.Fprintf(w, "data: %s\n\n", jsonData)
 
 			if flusher, ok := w.(http.Flusher); ok {

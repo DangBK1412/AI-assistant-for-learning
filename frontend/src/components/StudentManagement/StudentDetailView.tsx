@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowLeft, User, BrainCircuit } from 'lucide-react'; // Thêm icon BrainCircuit cho AI
+import { ArrowLeft, User } from 'lucide-react'; // Thêm icon BrainCircuit cho AI
 import ChatHistory from '../Chat/ChatHistory';
 import StudentProgressChart from './StudentProgressChart';
 
@@ -58,7 +58,7 @@ const StudentDetailView: React.FC<StudentDetailViewProps> = ({ studentId, full_n
         <div className="lg:col-span-2 space-y-6">
           <StudentProgressChart studentId={studentId} />
           
-          <div className="bg-white p-6 rounded-xl border border-gray-100 shadow-sm">
+          {/* <div className="bg-white p-6 rounded-xl border border-gray-100 shadow-sm">
             <h3 className="font-bold mb-4 text-gray-900 flex items-center gap-2.5">
               <BrainCircuit className="text-emerald-500" size={22} />
               Phân tích Tiến độ từ AI
@@ -68,7 +68,7 @@ const StudentDetailView: React.FC<StudentDetailViewProps> = ({ studentId, full_n
                 "Dựa trên dữ liệu hội thoại, {full_name} đang cải thiện tốt kỹ năng giải bài tập logic, tuy nhiên cần chú trọng thêm phần hình học không gian. Tốc độ phản hồi bài tập đạt mức khá."
               </p>
             </div>
-          </div>
+          </div> */}
         </div>
       </div>
     </div>

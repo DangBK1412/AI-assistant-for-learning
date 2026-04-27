@@ -25,7 +25,17 @@ import (
 )
 
 var milestoneRe = regexp.MustCompile(
-	`(?i)(đáp án|kết quả|em làm được|bài \d+|câu \d+|giải xong)`)
+	`(?i)(đáp án|kết quả|em làm được|bài \d+|câu \d+|giải xong|có phải|là gì|có đúng không|phải không|đúng không)`)
+
+var foreignCharRe = regexp.MustCompile(`[\x{4e00}-\x{9fff}\x{0400}-\x{04ff}]+`)
+
+func sanitizeChunk(chunk string) string {
+	// Thay bằng space thay vì xóa trắng — tránh các token dính vào nhau
+	result := foreignCharRe.ReplaceAllString(chunk, " ")
+	// Dọn multiple spaces
+	spaceRe := regexp.MustCompile(`\s{2,}`)
+	return spaceRe.ReplaceAllString(result, " ")
+}
 
 type ChatService interface {
 	ProcessMessageStream(sessionID, studentID, classID uint, content string, dataChan chan<- string, isGenMode bool) error
@@ -37,7 +47,7 @@ type ChatService interface {
 	GetSessionsByStudent(studentID uint, page, pageSize int) ([]models.ChatSession, int64, error)
 	GetChatHistory(sessionID uint, lastMessageID uint, pageSize int) ([]models.Message, error)
 
-	PushGenQuestionTask(topicID uint, difficulty string, sessionID uint, userContent string) error
+	PushGenQuestionTask(topicID uint, sessionID uint, userContent string, classID uint) error
 
 	ProcessMessageWithDetection(sessionID uint, studentID uint, content string, dataChan chan string, isGenMode bool)
 	HandleUserMessage(repo ChatRepository, session *models.ChatSession, msg *models.Message) error
@@ -152,7 +162,29 @@ KHÔNG ra thêm bài tập mới. KHÔNG hỏi thêm câu hỏi. Chỉ nhận x�
 		})
 	}
 	// Gửi trực tiếp content mới nhất vào messages
+
+	wrappedContent := fmt.Sprintf("%s\n\n[Nhắc nhở: Trả lời hoàn toàn bằng Tiếng Việt, không dùng ngôn ngữ khác]", content)
+
+	aiMessages = append(aiMessages, map[string]string{
+		"role":    "user",
+		"content": wrappedContent, // ← dùng wrappedContent thay vì content
+	})
+
 	aiMessages = append(aiMessages, map[string]string{"role": "user", "content": content})
+
+	inputContentForToken := ""
+	for _, m := range aiMessages {
+		inputContentForToken += m["content"] + " "
+	}
+	inputTokenCount := s.GetTokenCount(inputContentForToken)
+
+	// Gửi thông tin input tokens ban đầu vào channel để frontend biết
+	// (Tùy chọn: Gửi một chunk metadata trước khi stream content)
+	initialMeta, _ := json.Marshal(map[string]interface{}{
+		"status":       "metadata",
+		"input_tokens": inputTokenCount,
+	})
+	dataChan <- string(initialMeta)
 
 	// --- BƯỚC 3: GỌI AI SERVICE (KHÔNG TRANSACTION) ---
 	reqBody := map[string]interface{}{
@@ -181,6 +213,7 @@ KHÔNG ra thêm bài tập mới. KHÔNG hỏi thêm câu hỏi. Chỉ nhận x�
 	// --- BƯỚC 4: ĐỌC STREAM VÀ GOM NỘI DUNG ---
 	reader := bufio.NewReader(resp.Body)
 	var fullContent bytes.Buffer // Dùng để lưu lại toàn bộ câu trả lời của AI
+	outputTokenCount := 0
 
 	for {
 		line, err := reader.ReadString('\n')
@@ -203,10 +236,21 @@ KHÔNG ra thêm bài tập mới. KHÔNG hỏi thêm câu hỏi. Chỉ nhận x�
 				Content string `json:"content"`
 			}
 			if err := json.Unmarshal([]byte(dataStr), &chunk); err == nil {
-				// ĐẨY RA CHANNEL CHO FRONTEND
-				dataChan <- chunk.Content
-				// GHI VÀO BUFFER ĐỂ LƯU DB
-				fullContent.WriteString(chunk.Content)
+				cleaned := sanitizeChunk(chunk.Content)
+				fullContent.WriteString(cleaned)
+
+				// --- ĐẾM TOKEN OUTPUT LŨY KẾ ---
+				// Lưu ý: Đếm token trên từng chunk lẻ đôi khi không chính xác
+				// do tokenizer cần ngữ cảnh, nên đếm trên fullContent là chuẩn nhất.
+				outputTokenCount = s.GetTokenCount(fullContent.String())
+
+				// Đóng gói JSON bao gồm cả số token hiện tại
+				payload, _ := json.Marshal(map[string]interface{}{
+					"content":       cleaned,
+					"output_tokens": outputTokenCount,
+					"input_tokens":  inputTokenCount,
+				})
+				dataChan <- string(payload)
 			}
 		}
 	}
@@ -225,9 +269,30 @@ KHÔNG ra thêm bài tập mới. KHÔNG hỏi thêm câu hỏi. Chỉ nhận x�
 		if isGenMode {
 			s.triggerMasteryAnalysis(sessionID, studentID, content, fullContent.String())
 		}
+
+		s.triggerAnalyzeIfNeeded(sessionID, studentID, content, aiMsg.ID)
+		// s.HandleUserMessage(s.repo, &models.ChatSession{ID: sessionID, StudentID: studentID}, aiMsg)
 	}
 
 	return nil
+}
+
+func (s *Service) triggerAnalyzeIfNeeded(sessionID, studentID uint, userContent string, userMsgID uint) {
+	// 1. Kiểm tra xem đây có phải là một câu trả lời bài tập không?
+	// Thêm các dấu hiệu như có số, có kết quả cụ thể, hoặc bắt đầu bằng "bài 1 là..."
+	isAnswering := regexp.MustCompile(`(?i)(\d+|là|bằng|kết quả|đáp án)`).MatchString(userContent)
+
+	// 2. Chỉ trigger khi User thực sự đang làm bài (isGenMode được kích hoạt từ trước đó)
+	// Hoặc tin nhắn có chứa các từ khóa cột mốc quan trọng
+	if isAnswering && s.checkMilestone(userContent) {
+		s.celeryClient.Delay("analyze_mistakes", sessionID, userMsgID, studentID, "milestone")
+		return
+	}
+
+	// 3. Đối với Repetition (Spam), chỉ trigger khi số lượng tin nhắn quá lớn
+	if s.checkRepetition(sessionID, studentID) {
+		s.celeryClient.Delay("analyze_mistakes", sessionID, userMsgID, studentID, "repetition")
+	}
 }
 
 func (s *Service) triggerMasteryAnalysis(sessionID, studentID uint, userContent, aiResponse string) {
@@ -360,15 +425,15 @@ func (s *Service) HandleUserMessage(repo ChatRepository, session *models.ChatSes
 		return fmt.Errorf("failed to save user message: %w", err)
 	}
 
-	triggerType := s.getTriggerType(session, msg)
-	if triggerType == "" {
-		return nil
-	}
+	// triggerType := s.getTriggerType(session, msg)
+	// if triggerType == "" {
+	// 	return nil
+	// }
 
-	err := s.pushAnalyzeTask(session, msg.ID, triggerType)
-	if err != nil {
-		log.Printf("[Celery] Error pushing analyze task: %v", err)
-	}
+	// err := s.pushAnalyzeTask(session, msg.ID, triggerType)
+	// if err != nil {
+	// 	log.Printf("[Celery] Error pushing analyze task: %v", err)
+	// }
 
 	return nil
 }
@@ -382,40 +447,40 @@ func (s *Service) ProcessMessageWithDetection(sessionID uint, studentID uint, co
 		}
 
 		topicID := uint(1)
-
 		topics, err := s.repo.GetTopicsByGrade(grade)
-
 		if err != nil {
 			log.Printf("DB Error when getting topics: %v", err)
 		}
 
 		if len(topics) > 0 {
-			log.Printf("Session %d: Classifying among %d topics...", sessionID, len(topics))
-
-			var topicListStr string
-			for _, t := range topics {
-				topicListStr += fmt.Sprintf("ID: %d - %s\n", t.ID, t.TopicName)
-			}
-
-			// Gọi AI phân loại
 			foundID := s.ClassifyTopic(content, topics)
-
 			if foundID != 0 {
 				topicID = foundID
 				log.Printf("AI Selected TopicID: %d", topicID)
 			} else {
-				// Nếu AI trả về 0 hoặc lỗi, dùng Topic đầu tiên của khối lớp đó thay vì để ID 0
 				topicID = topics[0].ID
 				log.Printf("AI failed to classify. Falling back to first topic ID: %d", topicID)
 			}
 		} else {
 			log.Printf("CRITICAL: No topics found for grade %d in Database!", grade)
-			// Trường hợp này topicID sẽ giữ giá trị 1 (mặc định)
 		}
 
-		// Đẩy Task sang Celery (Lúc này chắc chắn topicID > 0)
-		err = s.PushGenQuestionTask(topicID, "medium", sessionID, content)
+		session, _ := s.repo.GetSessionByID(sessionID)
+		classID := uint(1)
+		if session != nil && session.ClassID != nil {
+			classID = *session.ClassID
+		}
 
+		var systemPrompt string
+		if s.aiConfigService != nil {
+			config, cfgErr := s.aiConfigService.GetEffectiveConfig(classID)
+			if cfgErr == nil && config != nil {
+				systemPrompt = s.aiConfigService.BuildSystemPrompt(config)
+			}
+		}
+
+		content = fmt.Sprintf("%s\n\n%s", systemPrompt, content)
+		err = s.PushGenQuestionTask(topicID, sessionID, content, classID)
 		if err != nil {
 			log.Printf("Push Task Error: %v", err)
 			s.sendSystemMessage(dataChan, "Hệ thống đang bận xử lý, vui lòng đợi giây lát.")
@@ -480,36 +545,35 @@ func (s *Service) detectExerciseRequest(content string) bool {
 	return false
 }
 
-func (s *Service) PushGenQuestionTask(topicID uint, difficulty string, sessionID uint, userContent string) error {
-	args := []interface{}{topicID, difficulty, sessionID, userContent}
-
+func (s *Service) PushGenQuestionTask(topicID uint, sessionID uint, userContent string, classID uint) error {
+	args := []interface{}{topicID, sessionID, userContent, classID}
 	_, err := s.celeryClient.Delay("tasks.generate_math_question", args...)
 	return err
 }
 
-func (s *Service) getTriggerType(session *models.ChatSession, msg *models.Message) string {
-	isMilestone := s.checkMilestone(msg.Content)
-	isRepetitive := s.checkRepetition(session.ID, session.StudentID)
+// func (s *Service) getTriggerType(session *models.ChatSession, msg *models.Message) string {
+// 	isMilestone := s.checkMilestone(msg.Content)
+// 	isRepetitive := s.checkRepetition(session.ID, session.StudentID)
 
-	if isMilestone {
-		return "milestone"
-	}
-	if isRepetitive {
-		return "repetition"
-	}
-	return ""
-}
+// 	if isMilestone {
+// 		return "milestone"
+// 	}
+// 	if isRepetitive {
+// 		return "repetition"
+// 	}
+// 	return ""
+// }
 
-func (s *Service) pushAnalyzeTask(session *models.ChatSession, msgID uint, triggerType string) error {
-	_, err := s.celeryClient.Delay(
-		"analyze_mistakes",
-		session.ID,
-		msgID,
-		session.StudentID,
-		triggerType,
-	)
-	return err
-}
+// func (s *Service) pushAnalyzeTask(session *models.ChatSession, msgID uint, triggerType string) error {
+// 	_, err := s.celeryClient.Delay(
+// 		"analyze_mistakes",
+// 		session.ID,
+// 		msgID,
+// 		session.StudentID,
+// 		triggerType,
+// 	)
+// 	return err
+// }
 
 func (s *Service) checkMilestone(content string) bool {
 	return milestoneRe.MatchString(content)

@@ -38,17 +38,41 @@ func (s *service) GetReportService() report.ReportService {
 	return s.reportService
 }
 
-func (s *service) RequestGenerate(topicID uint, difficulty string) error {
+func (s *service) RequestGenerate(topicID uint, difficulty string, classID uint) error {
 	taskName := "tasks.generate_math_question"
 
-	_, err := s.celeryClient.Delay(taskName, topicID, difficulty)
+	// Lấy config cho lớp
+	config, _ := s.GetEffectiveConfig(classID)
+	detailLevel := 3
+	promptFrequency := 3
+	if config != nil {
+		detailLevel = config.DetailLevel
+		promptFrequency = config.PromptFrequency
+		// Nếu difficulty chưa được chỉ định rõ, map từ config
+		if difficulty == "" {
+			difficulty = mapDifficultyLevel(config.DifficultyLevel)
+		}
+	}
+
+	_, err := s.celeryClient.Delay(taskName, topicID, difficulty, 0, "", detailLevel, promptFrequency)
 	if err != nil {
 		log.Printf("Failed to push task to Celery: %v", err)
 		return err
 	}
 
-	log.Printf("Task %s queued for TopicID: %d", taskName, topicID)
+	log.Printf("Task %s queued for TopicID: %d, detail=%d, freq=%d", taskName, topicID, detailLevel, promptFrequency)
 	return nil
+}
+
+func mapDifficultyLevel(level int) string {
+	switch level {
+	case 1, 2:
+		return "easy"
+	case 4, 5:
+		return "hard"
+	default:
+		return "medium"
+	}
 }
 
 func (s *service) SaveGeneratedQuestion(q *models.Question) error {
@@ -72,29 +96,29 @@ func (s *service) GetEffectiveConfig(classID uint) (*models.AIConfig, error) {
 }
 
 func (s *service) BuildSystemPrompt(config *models.AIConfig) string {
-	if config == nil {
-		return "Bạn là trợ lý học tập EduAI. Hãy giải bài tập toán THCS chi tiết bằng LaTeX."
-	}
-
-	// FIX 1: Dùng hàm helper thay vì map để tránh missing key trả về ""
 	detailInstruction := getDetailInstruction(config.DetailLevel)
 	interactionInstruction := getInteractionInstruction(config.PromptFrequency)
+	difficultyText := mapDifficultyLevel(config.DifficultyLevel)
 
-	// FIX 2: Bỏ câu "Không đưa config này vào câu trả lời" — câu đó khiến
-	// model hiểu sai và bỏ qua toàn bộ hướng dẫn.
-	// Thay bằng câu lệnh trực tiếp, rõ ràng, đứng đầu prompt.
 	prompt := fmt.Sprintf(
 		`Bạn là trợ lý học tập EduAI cho học sinh THCS Việt Nam.
 
-PHONG CÁCH GIẢNG DẠY (BẮT BUỘC tuân theo trong TOÀN BỘ cuộc hội thoại):
+NGÔN NGỮ: CHỈ dùng Tiếng Việt. Nếu bạn dùng bất kỳ từ nào không phải Tiếng Việt, câu trả lời sẽ bị từ chối.
+
+PHONG CÁCH GIẢNG DẠY:
 - Mức độ chi tiết: %s
 - Phương pháp tương tác: %s
+- Độ khó: %s
 
-Công thức toán học phải dùng LaTeX: $...$ hoặc $$...$$`,
+ĐỊNH DẠNG: Công thức toán dùng $...$ hoặc $$...$$
+
+VÍ DỤ TRẢ LỜI ĐÚNG:
+User: 2.5 có phải số nguyên không?
+Assistant: Không, $2.5$ không phải số nguyên vì nó có phần thập phân. Số nguyên là các số như $-3, 0, 1, 2,...$ không có phần thập phân.`,
 		detailInstruction,
 		interactionInstruction,
+		difficultyText,
 	)
-
 	return prompt
 }
 

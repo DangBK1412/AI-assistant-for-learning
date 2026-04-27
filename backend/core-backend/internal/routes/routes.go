@@ -118,7 +118,6 @@ func registerChatRoutes(routeGroup *gin.RouterGroup, svc chat.ChatService) {
 		chatGroup.GET("/:session_id/messages", handler.GetChatHistoryHandler)
 
 		chatGroup.POST("/upload-image", handler.UploadImage)
-		// chatGroup.POST("/solve", handler.SolveMock)
 	}
 
 	admin := chatGroup.Use(RoleMiddleware("admin", "teacher"))

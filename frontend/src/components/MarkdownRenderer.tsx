@@ -11,8 +11,8 @@ interface Props {
 const removeDuplicateText = (text: string): string => {
   const parts = text.split(/(\$\$[\s\S]*?\$\$|\$[^$]*?\$)/g);
   return parts.map((part, i) => {
-    if (i % 2 === 1) return part; // LaTeX block — giữ nguyên
-    return part.replace(/(.{10,}?)\1+/g, '$1');
+    if (i % 2 === 1) return part;
+    return part.replace(/([a-zA-ZÀ-ỹ].{14,}?)\1+/g, '$1');
   }).join('');
 };
 

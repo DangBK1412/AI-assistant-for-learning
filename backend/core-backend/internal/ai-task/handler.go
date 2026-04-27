@@ -35,8 +35,9 @@ func (h *Handler) GetTopicContext(c *gin.Context) {
 func (h *Handler) TriggerGenerate(c *gin.Context) {
 	topicID, _ := strconv.Atoi(c.Query("topic_id"))
 	difficulty := c.DefaultQuery("difficulty", "medium")
+	classID, _ := strconv.Atoi(c.Query("class_id"))
 
-	if err := h.service.RequestGenerate(uint(topicID), difficulty); err != nil {
+	if err := h.service.RequestGenerate(uint(topicID), difficulty, uint(classID)); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -135,8 +136,6 @@ func (h *Handler) AICallbackSave(c *gin.Context) {
 
 // GET /api/v1/ai/config?class_id=1
 func (h *Handler) GetConfig(c *gin.Context) {
-	// studentID := c.GetUint("userID")
-
 	var classIDPtr uint
 	if val, err := strconv.Atoi(c.Query("class_id")); err == nil {
 		classIDPtr = uint(val)

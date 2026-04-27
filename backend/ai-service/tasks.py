@@ -16,7 +16,7 @@ from celery import Celery
 from pgvector.psycopg import register_vector
 from sentence_transformers import SentenceTransformer
 from langchain_text_splitters import RecursiveCharacterTextSplitter
-from services.ai_logic import call_ai_service_to_analyze, call_ai_stream_to_generate, call_ai_to_judge_performance
+from services.ai_logic import call_ai_service_to_analyze, call_ai_stream_to_generate, call_ai_to_judge_performance, clean_latex_chunk
 import cv2
 import json
 
@@ -74,6 +74,43 @@ def clean_text(text):
 
 # --- [TASKS] ---
 
+@app.task(name="analyze_mistakes", bind=True, max_retries=3)
+def analyze_mistakes(self, session_id: int, message_id: int, student_id: int, trigger_type: str):
+    try:
+        with psycopg.connect(DB_URL) as conn:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    SELECT m.sender_role, m.content, cs.class_id, c.grade_level 
+                    FROM messages m
+                    JOIN chat_sessions cs ON m.session_id = cs.id
+                    LEFT JOIN classes c ON cs.class_id = c.id
+                    WHERE m.session_id = %s ORDER BY m.created_at DESC LIMIT 10
+                """, (session_id,))
+                rows = cur.fetchall()
+                if not rows: return "No history"
+
+                history = rows[::-1] 
+                context_text = "\n".join([f"{r[0].upper()}: {r[1]}" for r in history])
+                class_id, grade_level = rows[0][2], rows[0][3] or 6
+
+                cur.execute("SELECT id, topic_name FROM topics WHERE grade_level = %s", (grade_level,))
+                topics_rows = cur.fetchall()
+                topics_list_str = "\n".join([f"ID: {t[0]} - {t[1]}" for t in topics_rows])
+                
+                analysis = async_to_sync(call_ai_service_to_analyze)(
+                    context_text, f"{trigger_type} (Lớp {grade_level})", topics_list_str
+                )
+
+                if analysis and analysis.get("has_mistake"):
+                    topic_id = analysis.get("topic_id", topics_rows[0][0] if topics_rows else 1)
+                    cur.execute("""
+                        INSERT INTO mistake_logs (student_id, class_id, topic_id, mistake_type, message_id, metadata)
+                        VALUES (%s, %s, %s, %s, %s, %s)
+                    """, (student_id, class_id, topic_id, analysis.get('mistake_type', 'Logic'), message_id, json.dumps({"reason": analysis.get("reason")})))
+        return f"Done for Student {student_id}"
+    except Exception as e:
+        raise self.retry(exc=e, countdown=60)
+
 @app.task(name="tasks.process_pdf", bind=True, max_retries=2)
 def process_pdf(self, doc_id, file_path):
     model = get_model()
@@ -120,70 +157,56 @@ def process_pdf(self, doc_id, file_path):
                 cur.execute("UPDATE documents SET processing_status = 'failed' WHERE id = %s", (doc_id,))
         raise self.retry(exc=e, countdown=30)
 
-@app.task(name="analyze_mistakes", bind=True, max_retries=3)
-def analyze_mistakes(self, session_id: int, message_id: int, student_id: int, trigger_type: str):
-    try:
-        with psycopg.connect(DB_URL) as conn:
-            with conn.cursor() as cur:
-                cur.execute("""
-                    SELECT m.sender_role, m.content, cs.class_id, c.grade_level 
-                    FROM messages m
-                    JOIN chat_sessions cs ON m.session_id = cs.id
-                    LEFT JOIN classes c ON cs.class_id = c.id
-                    WHERE m.session_id = %s ORDER BY m.created_at DESC LIMIT 10
-                """, (session_id,))
-                rows = cur.fetchall()
-                if not rows: return "No history"
-
-                history = rows[::-1] 
-                context_text = "\n".join([f"{r[0].upper()}: {r[1]}" for r in history])
-                class_id, grade_level = rows[0][2], rows[0][3] or 6
-
-                cur.execute("SELECT id, topic_name FROM topics WHERE grade_level = %s", (grade_level,))
-                topics_rows = cur.fetchall()
-                topics_list_str = "\n".join([f"ID: {t[0]} - {t[1]}" for t in topics_rows])
-                
-                analysis = async_to_sync(call_ai_service_to_analyze)(
-                    context_text, f"{trigger_type} (Lớp {grade_level})", topics_list_str
-                )
-
-                if analysis and analysis.get("has_mistake"):
-                    topic_id = analysis.get("topic_id", topics_rows[0][0] if topics_rows else 1)
-                    cur.execute("""
-                        INSERT INTO mistake_logs (student_id, class_id, topic_id, mistake_type, message_id, metadata)
-                        VALUES (%s, %s, %s, %s, %s, %s)
-                    """, (student_id, class_id, topic_id, analysis.get('mistake_type', 'Logic'), message_id, json.dumps({"reason": analysis.get("reason")})))
-        return f"Done for Student {student_id}"
-    except Exception as e:
-        raise self.retry(exc=e, countdown=60)
-
-@app.task(name="tasks.generate_math_question", bind=True)
-def generate_math_question(self, topic_id: int, difficulty: str, session_id: int, user_content: str):
-    
+@app.task(name="tasks.generate_math_question", bind=True, max_retries=3)
+def generate_math_question(
+    self,
+    topic_id: int,
+    session_id: int,
+    user_content: str,
+    class_id: int = None
+):
     async def _handle_generation():
         async with httpx.AsyncClient(timeout=120.0) as client:
-            # 1. Get Context
+            try:
+                config_res = await client.get(f"{GO_API_URL}/api/v1/ai/config", params={"class_id": class_id})
+                config_res.raise_for_status()
+                ai_config = config_res.json()
+            except Exception as e:
+                print(f"Không lấy được config, dùng default: {e}")
+                ai_config = {"detail_level": 3, "difficulty_level": 3, "prompt_frequency": 3}
+
+            # Map difficulty_level (int) sang string (easy/medium/hard)
+            def map_diff(lvl):
+                if lvl <= 2: return "easy"
+                if lvl >= 4: return "hard"
+                return "medium"
+            
+            difficulty = map_diff(ai_config.get("difficulty_level", 3))
+            detail_level = ai_config.get("detail_level", 3)
+            
             res = await client.get(f"{GO_API_URL}/topic-context/{topic_id}")
             res.raise_for_status()
             topic_context = res.json()
-            
+
             full_content = ""
             channel_name = f"chat_stream_{session_id}"
-            
-            # 2. Stream AI
-            async for chunk in call_ai_stream_to_generate(topic_context, difficulty):
+
+            async for chunk in call_ai_stream_to_generate(
+                topic_context=topic_context,
+                difficulty=difficulty,
+                detail_level=detail_level
+            ):
                 if chunk:
-                    full_content += chunk
+                    cleaned_chunk = clean_latex_chunk(chunk)  # ← giữ lại
+                    full_content += cleaned_chunk
                     redis_client.publish(channel_name, json.dumps({
-                        "content": chunk,
-                        "status": "streaming", 
+                        "content": cleaned_chunk,
+                        "status": "streaming",
                         "role": "assistant"
                     }, ensure_ascii=False))
-            
+
             content_to_save = full_content
             solution_to_save = "TBD"
-
-            # 3. Parsing sau khi kết thúc stream
             try:
                 clean_json = re.sub(r'^```json\s*|\s*```$', '', full_content.strip(), flags=re.MULTILINE)
                 data = json.loads(clean_json)
@@ -192,18 +215,14 @@ def generate_math_question(self, topic_id: int, difficulty: str, session_id: int
             except (json.JSONDecodeError, TypeError):
                 content_match = re.search(r'"content":\s*"(.*?)(?<!\\)"', full_content, re.DOTALL)
                 solution_match = re.search(r'"solution":\s*"(.*?)(?<!\\)"', full_content, re.DOTALL)
-                
                 if content_match:
                     content_to_save = content_match.group(1)
                 if solution_match:
                     solution_to_save = solution_match.group(1)
 
-            # json.dumps() trong httpx sẽ tự escape đúng cách khi gửi HTTP.
-            # Việc replace thủ công làm hỏng các lệnh LaTeX như \frac, \sqrt, \begin.
             content_to_save = content_to_save.strip()
             solution_to_save = solution_to_save.strip()
 
-            # 4. Gửi Save Callback
             save_payload = {
                 "session_id": int(session_id),
                 "topic_id": int(topic_id),
@@ -211,16 +230,14 @@ def generate_math_question(self, topic_id: int, difficulty: str, session_id: int
                 "content": content_to_save if content_to_save else full_content,
                 "solution": solution_to_save,
                 "difficulty": difficulty,
-                "is_final_gen": True 
+                "is_final_gen": True
             }
-            # httpx với json= tự gọi json.dumps, escape đúng chuẩn
             callback_res = await client.post(f"{GO_API_URL}/callback-save", json=save_payload)
             callback_res.raise_for_status()
             new_message_id = callback_res.json().get("id")
-            
-            # 5. Finalize
+
             redis_client.publish(channel_name, json.dumps({
-                "status": "completed", 
+                "status": "completed",
                 "message_id": new_message_id,
                 "content": ""
             }))
@@ -238,7 +255,9 @@ def generate_math_question(self, topic_id: int, difficulty: str, session_id: int
 def update_mastery_score(self, student_id: int, session_id: int, user_content: str, ai_response: str, topic_id: int):
     try:
         acc_score = async_to_sync(call_ai_to_judge_performance)(user_content, ai_response)
-        
+        # Đảm bảo acc_score hợp lệ
+        acc_score = max(0, min(100, int(acc_score)))
+
         with psycopg.connect(DB_URL) as conn:
             with conn.cursor() as cur:
                 cur.execute("""
@@ -248,7 +267,14 @@ def update_mastery_score(self, student_id: int, session_id: int, user_content: s
                 """, (student_id, topic_id))
                 row = cur.fetchone()
                 old_mastery = float(row[0]) if row else 0.0
-                new_mastery = (old_mastery * 0.7) + (float(acc_score) / 100.0 * 0.3)
+
+                # Clamp old_mastery về 0.0-1.0 phòng data cũ bị lỗi
+                old_mastery = max(0.0, min(1.0, old_mastery))
+
+                new_mastery = (old_mastery * 0.7) + (acc_score / 100.0 * 0.3)
+
+                # Clamp kết quả cuối
+                new_mastery = max(0.0, min(1.0, new_mastery))
 
                 cur.execute("""
                     INSERT INTO student_progress (student_id, topic_id, mastery_score, recorded_at)

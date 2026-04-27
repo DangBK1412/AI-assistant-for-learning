@@ -21,7 +21,7 @@ type AIConfigRepository interface {
 }
 
 type AITasksService interface {
-	RequestGenerate(topicID uint, difficulty string) error
+	RequestGenerate(topicID uint, difficulty string, classID uint) error
 	SaveGeneratedQuestion(q *models.Question) error
 	GetReportService() report.ReportService
 	GetChatService() chat.ChatService

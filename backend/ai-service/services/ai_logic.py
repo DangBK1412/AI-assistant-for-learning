@@ -38,6 +38,28 @@ def get_ocr_reader() -> easyocr.Reader:
         _ocr_reader = easyocr.Reader(['vi', 'en'], gpu=use_gpu)
     return _ocr_reader
 
+import re
+
+def clean_latex_chunk(chunk: str) -> str:
+    """Fix các pattern LaTeX bị lẫn text tiếng Việt."""
+    
+    # Fix √{}^{14} → $\sqrt{14}$
+    chunk = re.sub(r'√\{\}\^\{(\d+)\}', r'$\\sqrt{\1}$', chunk)
+    
+    # Fix căn{n} → $\sqrt{n}$  
+    chunk = re.sub(r'căn\s*\{(\d+)\}', r'$\\sqrt{\1}$', chunk)
+    
+    # Fix số bị lặp liền nhau kiểu "1414" khi model muốn viết "14"
+    # Chỉ fix nếu là số nguyên lặp đôi (không phải số thực)
+    chunk = re.sub(r'\b(\d{1,4})\1\b', r'\1', chunk)
+    
+    # Xóa ký tự Cyrillic/Hán tự, thay bằng space
+    chunk = re.sub(r'[\u4e00-\u9fff\u0400-\u04ff]+', ' ', chunk)
+    
+    # Dọn multiple spaces
+    chunk = re.sub(r' {2,}', ' ', chunk)
+    
+    return chunk.strip()
 
 def preprocess_image_for_ocr(image_bytes: bytes) -> np.ndarray:
     """
@@ -166,6 +188,8 @@ async def call_ai_service_to_analyze(context_text: str, trigger_type: str, topic
 
     system_prompt = (
         "Bạn là chuyên gia giáo dục Toán THCS Việt Nam.\n"
+        "NGÔN NGỮ (BẮT BUỘC): Chỉ dùng Tiếng Việt. "
+        "TUYỆT ĐỐI không dùng tiếng Anh, tiếng Nga, tiếng Trung.\n\n"
         f"KIẾN THỨC THAM KHẢO:\n{rag_context}\n\n"
         f"DANH SÁCH CHỦ ĐỀ HỢP LỆ:\n{topics_context}\n\n"
         "NHIỆM VỤ: Phân tích hội thoại, phát hiện lỗi sai. Trả về JSON:\n"
@@ -197,12 +221,18 @@ def _clean_chunk(text: str) -> str:
     
     return text
 
-async def call_ai_stream_to_generate(topic_context: Dict[str, Any], difficulty: str):
+async def call_ai_stream_to_generate(
+    topic_context: Dict[str, Any], 
+    difficulty: str = "medium",
+    detail_level: int = 3
+):
     search_query = f"Bài tập {topic_context.get('name')} lớp {topic_context.get('grade')}"
+    # Giả sử get_relevant_context đã được define
     rag_context = await get_relevant_context(search_query)
 
     system_prompt = (
         "Bạn là trợ lý soạn đề toán THCS Việt Nam. Tuân thủ NGHIÊM NGẶT các quy tắc sau:\n\n"
+        "NGÔN NGỮ (BẮT BUỘC): Chỉ dùng Tiếng Việt. Tuyệt đối không dùng tiếng Anh, Nga, Trung.\n\n"
         "QUY TẮC ĐỊNH DẠNG:\n"
         "1. Chỉ dùng Markdown thuần: ## tiêu đề, ** in đậm, * danh sách.\n"
         "2. Công thức toán PHẢI bọc trong $...$ (inline) hoặc $$...$$ (block riêng dòng).\n"
@@ -210,70 +240,80 @@ async def call_ai_stream_to_generate(topic_context: Dict[str, Any], difficulty: 
         "4. KHÔNG lặp lại câu hay công thức đã viết.\n"
         "5. \\text{} phải đóng đúng: \\text{nội dung} - dùng } không dùng )\n\n"
         f"NGỮ CẢNH THAM KHẢO:\n{rag_context}\n\n"
-        "Cấu trúc bắt buộc:\n"
-        "## Đề bài\n[nội dung đề]\n\n## Lời giải\n[các bước giải]"
+        "BẮT BUỘC SỬ DỤNG ĐÚNG CẤU TRÚC SAU:\n"
+        "## Đề bài\n[nội dung đề]\n\n"
+        "## Lời giải\n[các bước giải]"
     )
 
     user_prompt = (
         f"Soạn 1 bài tập về chủ đề '{topic_context.get('name')}' "
-        f"lớp {topic_context.get('grade')} mức độ {difficulty}.\n"
-        "Trình bày đề bài rồi lời giải. Công thức dùng LaTeX $...$."
+        f"lớp {topic_context.get('grade')} mức độ {difficulty} (độ chi tiết {detail_level}).\n"
     )
 
-    local_client = ollama.AsyncClient(host=OLLAMA_HOST)
+    local_client = ollama.AsyncClient(host=OLLAMA_HOST) # Đảm bảo OLLAMA_HOST được define
     buffer = ""
 
-    try:
-        stream = await local_client.chat(
-            model="qwen2.5:3b",
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            options=merge_options({
-                "temperature": 0.15,
-                "top_p": 0.85,
-                "num_predict": 1024,
-                "stop": ["```", "\\documentclass", "\\begin{document}"],
-            }),
-            stream=True,
-        )
+    stream = await local_client.chat(
+        model="qwen2.5:3b",
+        messages=[
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        options={ # Giả sử merge_options đã được define hoặc truyền dict trực tiếp
+            "temperature": 0.15,
+            "top_p": 0.85,
+            "num_predict": 1024,
+            "stop": ["```", "\\documentclass", "\\begin{document}"],
+        },
+        stream=True,
+    )
 
-        async for part in stream:
-            if part and 'message' in part:
-                chunk = part['message']['content']
-                buffer += chunk
+    async for part in stream:
+        if part and 'message' in part:
+            chunk = part['message']['content']
+            buffer += chunk
 
-                while '\n' in buffer:
-                    line, buffer = buffer.split('\n', 1)
-                    yield _clean_chunk(line) + '\n'
+            while '\n' in buffer:
+                line, buffer = buffer.split('\n', 1)
+                yield _clean_chunk(line) + '\n'
 
-        if buffer.strip():
-            yield _clean_chunk(buffer)
-
-    finally:
-        pass
+    if buffer.strip():
+        yield _clean_chunk(buffer)
 
 async def call_ai_to_judge_performance(user_content: str, ai_response: str) -> int:
     rag_context = await get_relevant_context(user_content)
 
     system_prompt = (
-        "Bạn là giám khảo Toán.\n"
-        f"ĐÁP ÁN THAM KHẢO:\n{rag_context}\n"
-        "Chấm điểm học sinh (0-100). Chỉ trả về số."
+        "Bạn là giáo viên chấm bài toán THCS. Chấm điểm theo thang 0-100.\n"
+        "Tiêu chí:\n"
+        "- 90-100: Đúng hoàn toàn, trình bày rõ\n"
+        "- 70-89: Đúng phần lớn, có thể thiếu bước\n"
+        "- 50-69: Đúng một phần, có lỗi nhỏ\n"
+        "- 30-49: Sai nhiều nhưng có hướng đúng\n"
+        "- 0-29: Sai hoàn toàn hoặc không làm\n"
+        f"ĐÁP ÁN THAM KHẢO:\n{rag_context}\n\n"
+        "Chỉ trả về đúng 1 con số nguyên từ 0 đến 100, không giải thích."
     )
 
     messages = [
         {"role": "system", "content": system_prompt},
-        {"role": "user", "content": f"Học sinh: {user_content}\nAI: {ai_response}"}
+        {
+            "role": "user",
+            "content": (
+                f"Bài làm của học sinh:\n{user_content}\n\n"
+                f"Đáp án AI:\n{ai_response}\n\n"
+                "Điểm số (0-100):"  # ← gợi ý format để model nhỏ dễ follow
+            )
+        }
     ]
 
     result = await call_llm_base(messages)
     try:
-        score_match = re.search(r'\d+', str(result))
-        return min(max(int(score_match.group()), 0), 100) if score_match else 50
+        score_match = re.search(r'\b(\d{1,3})\b', str(result))
+        score = int(score_match.group(1)) if score_match else 50
+        return max(0, min(100, score))
     except:
-        return 50
+        return 50  # Điểm trung bình nếu parsing lỗi
 
 
 async def call_ai_to_solve_with_vision(image_content: bytes, model: str = "qwen2.5:3b") -> Dict[str, Any]:

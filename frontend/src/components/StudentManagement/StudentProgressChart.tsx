@@ -135,10 +135,16 @@ const StudentProgressChart: React.FC<Props> = ({ studentId }) => {
             <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f3f4f6" />
             <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{fill: '#6b7280', fontSize: 11}} dy={15} />
             <YAxis axisLine={false} tickLine={false} tick={{fill: '#9ca3af', fontSize: 11}} domain={[0, 100]} />
-            <Tooltip contentStyle={{ borderRadius: '16px', border: 'none', boxShadow: '0 10px 15px -3px rgba(0,0,0,0.1)', padding: '12px' }} />
+            <Tooltip 
+              contentStyle={{ borderRadius: '16px', border: 'none' }}
+              formatter={(value: number | string | any) => {
+                if (value === undefined || value === null) return ["0.00", ""];
+                return [Number(value).toFixed(2), ""];
+              }}
+            />
             <Legend verticalAlign="top" align="right" iconType="circle" wrapperStyle={{paddingBottom: '25px', fontSize: '12px'}} />
-            <Area name="Điểm trung bình" type="monotone" dataKey="score" stroke="#4f46e5" strokeWidth={3} fillOpacity={1} fill="url(#colorScore)" />
-            <Area name="% Hoàn thành" type="monotone" dataKey="completion" stroke="#10b981" strokeWidth={2} fillOpacity={0.1} fill="#10b981" strokeDasharray="5 5" />
+            <Area name="Điểm thông thạo" type="monotone" dataKey="score" stroke="#4f46e5" strokeWidth={3} fillOpacity={1} fill="url(#colorScore)" />
+            {/* <Area name="% Hoàn thành" type="monotone" dataKey="completion" stroke="#10b981" strokeWidth={2} fillOpacity={0.1} fill="#10b981" strokeDasharray="5 5" /> */}
           </AreaChart>
         </ResponsiveContainer>
       </div>
