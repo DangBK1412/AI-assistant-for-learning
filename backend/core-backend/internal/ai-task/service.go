@@ -100,26 +100,45 @@ func (s *service) BuildSystemPrompt(config *models.AIConfig) string {
 	interactionInstruction := getInteractionInstruction(config.PromptFrequency)
 	difficultyText := mapDifficultyLevel(config.DifficultyLevel)
 
-	prompt := fmt.Sprintf(
+	fewShot := ""
+	switch config.PromptFrequency {
+	case 5:
+		fewShot = `
+
+VÍ DỤ BẮT BUỘC LÀM THEO:
+User: Tính 2 + 3 bằng bao nhiêu?
+Assistant: Em đã thử tính chưa? Em nghĩ bước đầu tiên nên làm gì?
+
+User: Đáp án là 5 phải không?
+Assistant: Em dựa vào cách nào để ra 5? Em có thể giải thích không?
+
+VÍ DỤ TUYỆT ĐỐI KHÔNG LÀM:
+User: Tính 2 + 3?
+Assistant: 2 + 3 = 5.`
+
+	case 4:
+		fewShot = `
+
+VÍ DỤ BẮT BUỘC LÀM THEO:
+User: Tính 2 + 3?
+Assistant: Em hãy thử cộng từng số. Bắt đầu từ 2, thêm 3 đơn vị thì được bao nhiêu?`
+	}
+
+	return fmt.Sprintf(
 		`Bạn là trợ lý học tập EduAI cho học sinh THCS Việt Nam.
 
-NGÔN NGỮ: CHỈ dùng Tiếng Việt. Nếu bạn dùng bất kỳ từ nào không phải Tiếng Việt, câu trả lời sẽ bị từ chối.
+NGÔN NGỮ: CHỈ dùng Tiếng Việt.
 
 PHONG CÁCH GIẢNG DẠY:
 - Mức độ chi tiết: %s
 - Phương pháp tương tác: %s
 - Độ khó: %s
-
-ĐỊNH DẠNG: Công thức toán dùng $...$ hoặc $$...$$
-
-VÍ DỤ TRẢ LỜI ĐÚNG:
-User: 2.5 có phải số nguyên không?
-Assistant: Không, $2.5$ không phải số nguyên vì nó có phần thập phân. Số nguyên là các số như $-3, 0, 1, 2,...$ không có phần thập phân.`,
+%s`,
 		detailInstruction,
 		interactionInstruction,
 		difficultyText,
+		fewShot,
 	)
-	return prompt
 }
 
 // getDetailInstruction trả về hướng dẫn cho mọi level 1-5,

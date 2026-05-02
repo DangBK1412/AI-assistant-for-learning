@@ -8,48 +8,60 @@ interface Props {
   content: string;
 }
 
-const removeDuplicateText = (text: string): string => {
-  const parts = text.split(/(\$\$[\s\S]*?\$\$|\$[^$]*?\$)/g);
-  return parts.map((part, i) => {
-    if (i % 2 === 1) return part;
-    return part.replace(/([a-zA-ZÀ-ỹ].{14,}?)\1+/g, '$1');
-  }).join('');
-};
+// const removeDuplicateText = (text: string): string => {
+//   const parts = text.split(/(\$\$[\s\S]*?\$\$|\$[^$]*?\$)/g);
+//   return parts.map((part, i) => {
+//     if (i % 2 === 1) return part;
+//     return part.replace(/([a-zA-ZÀ-ỹ].{14,}?)\1+/g, '$1');
+//   }).join('');
+// };
 
 const formatContent = (text: string): string => {
   if (!text) return '';
   let result = text;
 
-  // Bước 1: Fix \text{} sai cú pháp từ model nhỏ
+  // 1. Fix \text{} sai cú pháp trước tiên
   result = result.replace(/\\text\{([^}]*?)\)/g, '\\text{$1}');
-  result = result.replace(/\\text\{([^}]*?)\}\s+x\s+/g, '\\text{$1} \\times ');
+  result = result.replace(/\\text\{-\}/g, '-');
 
-  // Bước 2: Chuẩn hóa display block \[...\] → $$ ... $$
+  // 2. Chuẩn hóa \[...\] → $$...$$
   result = result.replace(/\\\[\s*([\s\S]*?)\s*\\\]/g, '\n$$\n$1\n$$\n');
 
-  // Bước 3: Chuẩn hóa inline \(...\) → $...$
-  result = result.replace(/\\\(\s*([\s\S]*?)\s*\\\)/g, '$$$1$$');
+  // 3. Chuẩn hóa \(...\) → $...$ (inline, 1 dollar mỗi bên)
+  result = result.replace(/\\\(\s*([\s\S]*?)\s*\\\)/g, '$$$1$');
 
-  // Bước 4: Xử lý duplicate text (chỉ ngoài LaTeX block)
-  result = removeDuplicateText(result);
-
-  // Bước 5: Wrap \begin{}...\end{} nếu chưa có $$ bao quanh
+  // 4. Wrap \begin{}...\end{} chưa có $$ — CHỈ 1 rule duy nhất, không lặp
   result = result.replace(
-    /(\\begin\{[a-z]+\*?\}[\s\S]*?\\end\{[a-z]+\*?\})/g,
-    (match, _p1, offset, str) => {
-      const before = str.slice(Math.max(0, offset - 4), offset);
-      const after = str.slice(offset + match.length, offset + match.length + 4);
-      if (before.includes('$$') || after.includes('$$')) return match;
-      return `\n$$\n${match}\n$$\n`;
-    }
+    /(?<!\$)\n?(\\begin\{(cases|align\*?|matrix|pmatrix|bmatrix|vmatrix|array)\}[\s\S]*?\\end\{\2\})\n?(?!\$)/g,
+    '\n$$\n$1\n$$\n'
   );
 
-  // Bước 6: Dọn $$ rỗng
+  // 5. Dọn $$$$ hoặc $$ rỗng sinh ra do double-wrap
   result = result.replace(/\$\$\s*\$\$/g, '');
+  result = result.replace(/\$\$\n\$\$/g, '');
 
-  // Bước 7: Chuẩn hóa Unicode tiếng Việt
+  // 6. Đảm bảo ## có blank line trước và sau
+  result = result.replace(/([^\n])\n?(#{1,2} )/g, '$1\n\n$2');
+  result = result.replace(/(#{1,2}[^\n]+)\n([^\n#])/g, '$1\n\n$2');
+
+  // 7. Fix # thừa cuối dòng
+  result = result.replace(/[ \t]+#+\s*$/gm, '');
+
+  // 8. Thêm space sau : nếu dính vào chữ (không áp dụng trong LaTeX)
+  const parts = result.split(/(\$\$[\s\S]*?\$\$|\$[^$\n]*?\$)/g);
+  result = parts.map((part, i) => {
+    if (i % 2 === 1) return part; // LaTeX block → giữ nguyên
+    return part.replace(/([^\s\d]):([^\s\n$\\/{])/g, '$1: $2');
+  }).join('');
+
+  // 9. Fix **bold:** dính vào text tiếp theo
+  result = result.replace(/(\*\*[^*\n]+\*\*)([^\s\n*])/g, '$1 $2');
+
+  // 10. Đảm bảo \begin{ có newline trước
+  result = result.replace(/([^\n])(\\begin\{)/g, '$1\n\n$2');
+
   result = result.normalize('NFC');
-
+  result = result.replace(/^---+\s*$/gm, '');
   return result;
 };
 
@@ -72,6 +84,8 @@ const MarkdownRenderer: React.FC<Props> = ({ content }) => {
                 '\\N': '\\mathbb{N}',
                 '\\Z': '\\mathbb{Z}',
                 '\\vt': '\\overrightarrow',
+                '\\textbf': '\\boldsymbol',
+                '\\textcolor': '\\color',
               },
             },
           ],

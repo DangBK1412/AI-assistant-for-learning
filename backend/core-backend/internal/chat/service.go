@@ -27,15 +27,15 @@ import (
 var milestoneRe = regexp.MustCompile(
 	`(?i)(đáp án|kết quả|em làm được|bài \d+|câu \d+|giải xong|có phải|là gì|có đúng không|phải không|đúng không)`)
 
-var foreignCharRe = regexp.MustCompile(`[\x{4e00}-\x{9fff}\x{0400}-\x{04ff}]+`)
+// var foreignCharRe = regexp.MustCompile(`[\x{4e00}-\x{9fff}\x{0400}-\x{04ff}]+`)
 
-func sanitizeChunk(chunk string) string {
-	// Thay bằng space thay vì xóa trắng — tránh các token dính vào nhau
-	result := foreignCharRe.ReplaceAllString(chunk, " ")
-	// Dọn multiple spaces
-	spaceRe := regexp.MustCompile(`\s{2,}`)
-	return spaceRe.ReplaceAllString(result, " ")
-}
+// func sanitizeChunk(chunk string) string {
+// 	// Thay bằng space thay vì xóa trắng — tránh các token dính vào nhau
+// 	result := foreignCharRe.ReplaceAllString(chunk, " ")
+// 	// Dọn multiple spaces
+// 	spaceRe := regexp.MustCompile(`\s{2,}`)
+// 	return spaceRe.ReplaceAllString(result, " ")
+// }
 
 type ChatService interface {
 	ProcessMessageStream(sessionID, studentID, classID uint, content string, dataChan chan<- string, isGenMode bool) error
@@ -122,83 +122,130 @@ func (s *Service) GetTopicIDBySession(sessionID uint) uint {
 	return s.repo.GetTopicIDBySession(sessionID)
 }
 
+func buildModeInstruction(mode AIMode) string {
+	switch mode {
+
+	case ModeConfirm:
+		return `
+Bạn đang ở chế độ KIỂM TRA KẾT QUẢ.
+- Chỉ trả lời đúng/sai
+- Nếu sai: sửa ngắn gọn
+- KHÔNG giải dài dòng
+- Trả lời tối đa 2 câu
+`
+
+	case ModeHint:
+		return `
+Bạn đang ở chế độ GỢI Ý.
+- KHÔNG đưa đáp án
+- Chỉ hướng dẫn từng bước nhỏ
+- Đặt câu hỏi gợi mở nếu cần
+`
+
+	case ModeSolve:
+		return `
+Bạn đang ở chế độ GIẢI BÀI.
+- Giải chi tiết từng bước
+- Dùng LaTeX $...$
+- Trình bày rõ ràng như giáo viên
+`
+
+	default:
+		return ""
+	}
+}
+
 func (s *Service) ProcessMessageStream(sessionID, studentID, classID uint, content string, dataChan chan<- string, isGenMode bool) error {
 	config, _ := s.aiConfigService.GetEffectiveConfig(classID)
+
 	var systemPrompt string
 	if isGenMode {
-		// Chế độ chấm bài — yêu cầu AI phân tích, KHÔNG ra đề mới
 		systemPrompt = `Bạn là giáo viên chấm bài. Học sinh vừa gửi đáp án bài tập.
 NHIỆM VỤ: Nhận xét từng câu trả lời, chỉ ra lỗi sai (nếu có), giải thích ngắn gọn.
 KHÔNG ra thêm bài tập mới. KHÔNG hỏi thêm câu hỏi. Chỉ nhận xét và chữa bài.`
 	} else {
 		systemPrompt = s.aiConfigService.BuildSystemPrompt(config)
 	}
+
+	// --- MODE DETECTION ---
+	mode := detectAIMode(content)
+	modeInstruction := buildModeInstruction(mode)
+
+	// --- TEMPERATURE ---
 	temperature := 0.7
 	if config != nil {
 		temperature = s.aiConfigService.MapDifficultyToTemp(config.DifficultyLevel)
 	}
 
-	// --- BƯỚC 1: LƯU TIN NHẮN USER (TRANSACTION 1) ---
+	switch mode {
+	case ModeConfirm:
+		temperature = 0.2
+	case ModeHint:
+		temperature = 0.5
+	case ModeSolve:
+		temperature = 0.7
+	}
+
+	log.Printf("[AI MODE] %s | content: %s", mode, content)
+
+	// --- BƯỚC 1: SAVE USER ---
 	userMsg := &models.Message{
 		SessionID:  sessionID,
 		SenderRole: "user",
 		Content:    content,
 	}
-	// Sử dụng repo mặc định, không cần transaction kéo dài
 	if err := s.repo.SaveMessage(userMsg); err != nil {
 		return fmt.Errorf("failed to save user message: %w", err)
 	}
 
-	// --- BƯỚC 2: CHUẨN BỊ CONTEXT ---
+	// --- BƯỚC 2: CONTEXT ---
 	const windowSize = 10
 	history, _ := s.repo.GetLastMessages(sessionID, windowSize)
+
+	// --- BUILD AI MESSAGES ---
 	aiMessages := []map[string]string{
-		{"role": "system", "content": systemPrompt},
+		{
+			"role":    "system",
+			"content": systemPrompt + "\n" + modeInstruction,
+		},
 	}
+
+	// append history (đã có user message mới)
 	for _, m := range history {
 		aiMessages = append(aiMessages, map[string]string{
 			"role":    m.SenderRole,
 			"content": m.Content,
 		})
 	}
-	// Gửi trực tiếp content mới nhất vào messages
 
-	wrappedContent := fmt.Sprintf("%s\n\n[Nhắc nhở: Trả lời hoàn toàn bằng Tiếng Việt, không dùng ngôn ngữ khác]", content)
-
-	aiMessages = append(aiMessages, map[string]string{
-		"role":    "user",
-		"content": wrappedContent, // ← dùng wrappedContent thay vì content
-	})
-
-	aiMessages = append(aiMessages, map[string]string{"role": "user", "content": content})
-
+	// --- TOKEN COUNT ---
 	inputContentForToken := ""
 	for _, m := range aiMessages {
 		inputContentForToken += m["content"] + " "
 	}
 	inputTokenCount := s.GetTokenCount(inputContentForToken)
 
-	// Gửi thông tin input tokens ban đầu vào channel để frontend biết
-	// (Tùy chọn: Gửi một chunk metadata trước khi stream content)
 	initialMeta, _ := json.Marshal(map[string]interface{}{
 		"status":       "metadata",
 		"input_tokens": inputTokenCount,
 	})
 	dataChan <- string(initialMeta)
 
-	// --- BƯỚC 3: GỌI AI SERVICE (KHÔNG TRANSACTION) ---
+	// --- CALL AI SERVICE ---
 	reqBody := map[string]interface{}{
 		"model":       "qwen2.5:3b",
 		"messages":    aiMessages,
 		"stream":      true,
 		"temperature": temperature,
 	}
+
 	jsonData, _ := json.Marshal(reqBody)
 
 	req, err := http.NewRequest("POST", s.AIServiceURL+"/v1/chat/completions", bytes.NewBuffer(jsonData))
 	if err != nil {
 		return err
 	}
+
 	req.Header.Set("Content-Type", "application/json")
 	if s.InternalKey != "" {
 		req.Header.Set("X-Internal-Key", s.InternalKey)
@@ -210,9 +257,9 @@ KHÔNG ra thêm bài tập mới. KHÔNG hỏi thêm câu hỏi. Chỉ nhận x�
 	}
 	defer resp.Body.Close()
 
-	// --- BƯỚC 4: ĐỌC STREAM VÀ GOM NỘI DUNG ---
+	// --- STREAM ---
 	reader := bufio.NewReader(resp.Body)
-	var fullContent bytes.Buffer // Dùng để lưu lại toàn bộ câu trả lời của AI
+	var fullContent bytes.Buffer
 	outputTokenCount := 0
 
 	for {
@@ -235,33 +282,31 @@ KHÔNG ra thêm bài tập mới. KHÔNG hỏi thêm câu hỏi. Chỉ nhận x�
 			var chunk struct {
 				Content string `json:"content"`
 			}
-			if err := json.Unmarshal([]byte(dataStr), &chunk); err == nil {
-				cleaned := sanitizeChunk(chunk.Content)
-				fullContent.WriteString(cleaned)
 
-				// --- ĐẾM TOKEN OUTPUT LŨY KẾ ---
-				// Lưu ý: Đếm token trên từng chunk lẻ đôi khi không chính xác
-				// do tokenizer cần ngữ cảnh, nên đếm trên fullContent là chuẩn nhất.
+			if err := json.Unmarshal([]byte(dataStr), &chunk); err == nil {
+				fullContent.WriteString(chunk.Content)
+
 				outputTokenCount = s.GetTokenCount(fullContent.String())
 
-				// Đóng gói JSON bao gồm cả số token hiện tại
 				payload, _ := json.Marshal(map[string]interface{}{
-					"content":       cleaned,
+					"content":       chunk.Content,
 					"output_tokens": outputTokenCount,
 					"input_tokens":  inputTokenCount,
 				})
+
 				dataChan <- string(payload)
 			}
 		}
 	}
 
-	// --- BƯỚC 5: LƯU TIN NHẮN ASSISTANT (TRANSACTION 2) ---
+	// --- SAVE ASSISTANT ---
 	if fullContent.Len() > 0 {
 		aiMsg := &models.Message{
 			SessionID:  sessionID,
 			SenderRole: "assistant",
 			Content:    fullContent.String(),
 		}
+
 		if err := s.repo.SaveMessage(aiMsg); err != nil {
 			log.Printf("Lỗi lưu tin nhắn Assistant: %v", err)
 		}
@@ -271,7 +316,6 @@ KHÔNG ra thêm bài tập mới. KHÔNG hỏi thêm câu hỏi. Chỉ nhận x�
 		}
 
 		s.triggerAnalyzeIfNeeded(sessionID, studentID, content, aiMsg.ID)
-		// s.HandleUserMessage(s.repo, &models.ChatSession{ID: sessionID, StudentID: studentID}, aiMsg)
 	}
 
 	return nil
@@ -471,15 +515,15 @@ func (s *Service) ProcessMessageWithDetection(sessionID uint, studentID uint, co
 			classID = *session.ClassID
 		}
 
-		var systemPrompt string
-		if s.aiConfigService != nil {
-			config, cfgErr := s.aiConfigService.GetEffectiveConfig(classID)
-			if cfgErr == nil && config != nil {
-				systemPrompt = s.aiConfigService.BuildSystemPrompt(config)
-			}
-		}
+		// var systemPrompt string
+		// if s.aiConfigService != nil {
+		// 	config, cfgErr := s.aiConfigService.GetEffectiveConfig(classID)
+		// 	if cfgErr == nil && config != nil {
+		// 		systemPrompt = s.aiConfigService.BuildSystemPrompt(config)
+		// 	}
+		// }
 
-		content = fmt.Sprintf("%s\n\n%s", systemPrompt, content)
+		// content = fmt.Sprintf("%s\n\n%s", systemPrompt, content)
 		err = s.PushGenQuestionTask(topicID, sessionID, content, classID)
 		if err != nil {
 			log.Printf("Push Task Error: %v", err)

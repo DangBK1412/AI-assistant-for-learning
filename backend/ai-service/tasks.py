@@ -30,7 +30,7 @@ if env_path.exists():
     os.environ['HF_DATASETS_OFFLINE'] = '1'
     print(f"--- [OK] Environment loaded from: {env_path} ---")
 
-GO_API_URL = os.getenv("GO_API_URL", "http://backend:8080/api/v1/ai")
+GO_API_URL = os.getenv("GO_API_URL", "http://go-core:8080/api/v1/ai")
 DB_URL = os.getenv("VECTOR_DB_URL")
 CELERY_BROKER = os.getenv("CELERY_BROKER_URL", "redis://redis:6379/0")
 MODEL_LOCAL_PATH = os.getenv("MODEL_LOCAL_PATH", "/app/AI_Models/vietnamese-sbert")
@@ -50,7 +50,7 @@ def get_easyocr_reader():
 def get_model():
     global model_instance
     if model_instance is None:
-        path = MODEL_LOCAL_PATH if os.path.exists(MODEL_LOCAL_PATH) else "keepitreal/vietnamese-sbert"
+        path = MODEL_LOCAL_PATH
         device = "cuda" if torch.cuda.is_available() and os.getenv("FORCE_CPU") != "true" else "cpu"
         model_instance = SentenceTransformer(path, device=device)
         if device == "cuda":
@@ -168,7 +168,7 @@ def generate_math_question(
     async def _handle_generation():
         async with httpx.AsyncClient(timeout=120.0) as client:
             try:
-                config_res = await client.get(f"{GO_API_URL}/api/v1/ai/config", params={"class_id": class_id})
+                config_res = await client.get(f"{GO_API_URL}/config", params={"class_id": class_id})
                 config_res.raise_for_status()
                 ai_config = config_res.json()
             except Exception as e:

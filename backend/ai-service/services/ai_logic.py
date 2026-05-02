@@ -30,36 +30,61 @@ def merge_options(extra: dict) -> dict:
 # Dùng singleton để không load model mỗi lần gọi (tốn ~3-5s mỗi lần init)
 _ocr_reader: Optional[easyocr.Reader] = None
 
-def get_ocr_reader() -> easyocr.Reader:
+def get_ocr_reader():
     global _ocr_reader
     if _ocr_reader is None:
         use_gpu = torch.cuda.is_available() and os.getenv("FORCE_CPU") != "true"
-        # vi + en: đọc được tiếng Việt đầy đủ dấu thanh điệu
-        _ocr_reader = easyocr.Reader(['vi', 'en'], gpu=use_gpu)
+
+        print("USE GPU:", use_gpu)
+
+        _ocr_reader = easyocr.Reader(
+            ['vi', 'en'],
+            gpu=use_gpu
+        )
+
     return _ocr_reader
 
 import re
 
+
+async def preload_llm():
+    client = ollama.AsyncClient(host="http://ollama:11434")
+    await client.chat(
+        model="qwen2.5:3b",
+        messages=[{"role": "user", "content": "ping"}],
+    )
+    
+async def preload_embedded_models():
+    client = ollama.AsyncClient(host="http://ollama:11434")
+    await client.embeddings(model="nomic-embed-text", prompt="test")
+    
+# ai_logic.py
 def clean_latex_chunk(chunk: str) -> str:
-    """Fix các pattern LaTeX bị lẫn text tiếng Việt."""
+    # Chỉ xóa Cyrillic/Hán nằm NGOÀI LaTeX block
+    # Tách phần LaTeX ($...$, $$...$$) ra trước, chỉ xử lý phần text thuần
+    parts = re.split(r'(\$\$[\s\S]*?\$\$|\$[^$\n]*?\$)', chunk)
     
-    # Fix √{}^{14} → $\sqrt{14}$
-    chunk = re.sub(r'√\{\}\^\{(\d+)\}', r'$\\sqrt{\1}$', chunk)
+    cleaned_parts = []
+    for i, part in enumerate(parts):
+        if i % 2 == 1:
+            # Đây là LaTeX block → giữ nguyên, KHÔNG sanitize
+            cleaned_parts.append(part)
+        else:
+            # Đây là text thuần → mới được phép sanitize
+            part = re.sub(r'[\u4e00-\u9fff\u0400-\u04ff]+', ' ', part)
+            part = re.sub(r' {2,}', ' ', part)
+            cleaned_parts.append(part)
     
-    # Fix căn{n} → $\sqrt{n}$  
-    chunk = re.sub(r'căn\s*\{(\d+)\}', r'$\\sqrt{\1}$', chunk)
+    result = ''.join(cleaned_parts)
     
-    # Fix số bị lặp liền nhau kiểu "1414" khi model muốn viết "14"
-    # Chỉ fix nếu là số nguyên lặp đôi (không phải số thực)
-    chunk = re.sub(r'\b(\d{1,4})\1\b', r'\1', chunk)
+    # Fix √{}^{14} → $\sqrt{14}$ (chỉ ngoài block nên an toàn)
+    result = re.sub(r'√\{\}\^\{(\d+)\}', r'$\\sqrt{\1}$', result)
+    result = re.sub(r'căn\s*\{(\d+)\}', r'$\\sqrt{\1}$', result)
     
-    # Xóa ký tự Cyrillic/Hán tự, thay bằng space
-    chunk = re.sub(r'[\u4e00-\u9fff\u0400-\u04ff]+', ' ', chunk)
+    # Regex số lặp: chỉ áp dụng cho số <= 3 chữ số để tránh xóa năm học
+    result = re.sub(r'\b(\d{1,3})\1\b', r'\1', result)
     
-    # Dọn multiple spaces
-    chunk = re.sub(r' {2,}', ' ', chunk)
-    
-    return chunk.strip()
+    return result.strip()
 
 def preprocess_image_for_ocr(image_bytes: bytes) -> np.ndarray:
     """
@@ -78,8 +103,8 @@ def preprocess_image_for_ocr(image_bytes: bytes) -> np.ndarray:
 
     # 1. Scale up nếu ảnh nhỏ hơn 1000px (OCR chính xác hơn với ảnh lớn)
     h, w = img.shape[:2]
-    if max(h, w) < 1000:
-        scale = 1000 / max(h, w)
+    if max(h, w) > 1200:
+        scale = 1200 / max(h, w)
         img = cv2.resize(img, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_CUBIC)
 
     # 2. Chuyển grayscale
@@ -104,26 +129,20 @@ def preprocess_image_for_ocr(image_bytes: bytes) -> np.ndarray:
     return binary
 
 
-def extract_text_with_easyocr(image_bytes: bytes) -> str:
-    """
-    Dùng EasyOCR ['vi', 'en'] để trích xuất text từ ảnh.
-    Trả về chuỗi text đã được ghép lại theo thứ tự từ trên xuống.
-    """
+def extract_text_with_easyocr(image_bytes):
     reader = get_ocr_reader()
-    processed = preprocess_image_for_ocr(image_bytes)
 
-    # detail=1 để lấy cả bounding box và confidence score
-    results = reader.readtext(processed, detail=1, paragraph=False)
+    img_array = np.frombuffer(image_bytes, dtype=np.uint8)
+    img = cv2.imdecode(img_array, cv2.IMREAD_COLOR)
 
-    if not results:
-        # Thử lại với ảnh gốc nếu ảnh đã xử lý không ra kết quả
-        img_array = np.frombuffer(image_bytes, dtype=np.uint8)
-        img_raw = cv2.imdecode(img_array, cv2.IMREAD_COLOR)
-        results = reader.readtext(img_raw, detail=1, paragraph=False)
+    results = reader.readtext(
+        img,
+        detail=1,
+        paragraph=False,
+        decoder='greedy'
+    )
 
-    # Lọc kết quả có confidence >= 0.3 (bỏ các ký tự nhận dạng quá mờ)
-    lines = [text for (_, text, conf) in results if conf >= 0.3]
-    return "\n".join(lines)
+    return "\n".join([text for (_, text, conf) in results if conf >= 0.3])
 
 
 # --- HÀM TRUY XUẤT VECTOR ---
@@ -209,49 +228,64 @@ async def call_ai_service_to_analyze(context_text: str, trigger_type: str, topic
     return result or {"has_mistake": False, "topic_id": 0, "reason": "AI Error"}
 
 def _clean_chunk(text: str) -> str:
-    """Clean từng dòng trước khi stream về client."""
-    # Xóa LaTeX document commands
     text = re.sub(r'\\(documentclass|usepackage|begin\{document\}|end\{document\})[^\n]*', '', text)
-    
-    # Fix \text{...} đóng nhầm bằng )
     text = re.sub(r'\\text\{([^}]*?)\)', r'\\text{\1}', text)
-    
-    # Xóa ``` thừa
+    text = re.sub(r'\\text\{-\}', '-', text)
+    text = re.sub(r'\\text\{\s*\}', '', text)          # THÊM: xóa \text{} rỗng
     text = re.sub(r'```\w*', '', text)
-    
+    text = re.sub(r'([^\n])(##)', r'\1\n\2', text)
+    text = re.sub(r'\\textcolor\{[^}]*\}\{([^}]*)\}', r'\1', text)
+    text = re.sub(r'\\textbf\{([^}]*)\}', r'**\1**', text)
+    text = re.sub(r'\\underline\{([^}]*)\}', r'__\1__', text)
+    text = re.sub(r'\\begincase[sx]?\*?', r'\\begin{cases}', text)
+    text = re.sub(r'\\endcase[sx]?\*?', r'\\end{cases}', text)
+    text = re.sub(r'\\beginalign\*?', r'\\begin{align*}', text)
+    text = re.sub(r'\\endalign\*?', r'\\end{align*}', text)
+    text = re.sub(r'(\*\*[^*]+\*\*)([^\s\n])', r'\1 \2', text)
+
+    # THÊM: xóa --- thừa model hay thêm vào
+    text = re.sub(r'^---+\s*$', '', text)
+
+    # THÊM: xóa \begin{cases} nội dung vô nghĩa (chỉ có số và \)
+    # Nếu cases chứa ít hơn 1 \\ thì là sai
+    def fix_bad_cases(m):
+        content = m.group(0)
+        if content.count('\\\\') < 1:
+            return ''  # bỏ luôn
+        return content
+    text = re.sub(r'\$\$\\begin\{cases\}.*?\\end\{cases\}\$\$', fix_bad_cases, text, flags=re.DOTALL)
+
     return text
 
 async def call_ai_stream_to_generate(
-    topic_context: Dict[str, Any], 
+    topic_context: Dict[str, Any],
     difficulty: str = "medium",
     detail_level: int = 3
 ):
     search_query = f"Bài tập {topic_context.get('name')} lớp {topic_context.get('grade')}"
-    # Giả sử get_relevant_context đã được define
     rag_context = await get_relevant_context(search_query)
 
     system_prompt = (
-        "Bạn là trợ lý soạn đề toán THCS Việt Nam. Tuân thủ NGHIÊM NGẶT các quy tắc sau:\n\n"
-        "NGÔN NGỮ (BẮT BUỘC): Chỉ dùng Tiếng Việt. Tuyệt đối không dùng tiếng Anh, Nga, Trung.\n\n"
-        "QUY TẮC ĐỊNH DẠNG:\n"
-        "1. Chỉ dùng Markdown thuần: ## tiêu đề, ** in đậm, * danh sách.\n"
-        "2. Công thức toán PHẢI bọc trong $...$ (inline) hoặc $$...$$ (block riêng dòng).\n"
-        "3. KHÔNG dùng: \\documentclass, \\begin{document}, \\section, \\text{...)\n"
-        "4. KHÔNG lặp lại câu hay công thức đã viết.\n"
-        "5. \\text{} phải đóng đúng: \\text{nội dung} - dùng } không dùng )\n\n"
-        f"NGỮ CẢNH THAM KHẢO:\n{rag_context}\n\n"
-        "BẮT BUỘC SỬ DỤNG ĐÚNG CẤU TRÚC SAU:\n"
-        "## Đề bài\n[nội dung đề]\n\n"
-        "## Lời giải\n[các bước giải]"
+        "Bạn là giáo viên toán THCS. Soạn bài tập theo mẫu sau, không thêm gì khác:\n\n"
+        "## Đề bài\n\n"
+        "Cho tập hợp A = {1; 2; 3}. Tìm phần tử lớn nhất.\n\n"
+        "## Lời giải\n\n"
+        "**Bước 1:** So sánh các phần tử.\n\n"
+        "Ta có: $1 < 2 < 3$.\n\n"
+        "**Bước 2:** Kết luận.\n\n"
+        "Phần tử lớn nhất là $3$.\n\n"
+        "---\n\n"
+        "Chỉ dùng Tiếng Việt. Công thức dùng $...$. KHÔNG dùng ---, \\begin{align}, ###."
     )
 
     user_prompt = (
-        f"Soạn 1 bài tập về chủ đề '{topic_context.get('name')}' "
-        f"lớp {topic_context.get('grade')} mức độ {difficulty} (độ chi tiết {detail_level}).\n"
+        f"Soạn 1 bài tập về '{topic_context.get('name')}' "
+        f"lớp {topic_context.get('grade')} mức {difficulty}."
     )
 
-    local_client = ollama.AsyncClient(host=OLLAMA_HOST) # Đảm bảo OLLAMA_HOST được define
+    local_client = ollama.AsyncClient(host=OLLAMA_HOST)
     buffer = ""
+    FLUSH_SIZE = 80  # flush sau mỗi ~80 ký tự dù không có \n
 
     stream = await local_client.chat(
         model="qwen2.5:3b",
@@ -259,26 +293,45 @@ async def call_ai_stream_to_generate(
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ],
-        options={ # Giả sử merge_options đã được define hoặc truyền dict trực tiếp
+        options=merge_options({
             "temperature": 0.15,
             "top_p": 0.85,
             "num_predict": 1024,
             "stop": ["```", "\\documentclass", "\\begin{document}"],
-        },
+        }),
         stream=True,
     )
 
     async for part in stream:
-        if part and 'message' in part:
-            chunk = part['message']['content']
-            buffer += chunk
+        if not part or 'message' not in part:
+            continue
+        chunk = part['message']['content']
+        buffer += chunk
 
-            while '\n' in buffer:
-                line, buffer = buffer.split('\n', 1)
-                yield _clean_chunk(line) + '\n'
+        # Yield theo dòng nếu có \n
+        while '\n' in buffer:
+            line, buffer = buffer.split('\n', 1)
+            cleaned = _clean_chunk(line)
+            if cleaned:
+                yield cleaned + '\n'
+            else:
+                yield '\n'  # giữ dòng trống để markdown biết paragraph break
 
+        # Flush buffer nếu tích lũy quá FLUSH_SIZE mà không có \n
+        # Tránh tình trạng 1 đoạn dài không bao giờ được yield
+        if len(buffer) >= FLUSH_SIZE:
+            # Tìm space cuối cùng để cắt tại word boundary
+            last_space = buffer.rfind(' ')
+            if last_space > 0 and not re.search(r'\\[a-zA-Z{]*$', buffer[:last_space]):
+                # Không cắt nếu đang giữa LaTeX command
+                yield _clean_chunk(buffer[:last_space]) + ' '
+                buffer = buffer[last_space + 1:]
+
+    # Flush phần còn lại
     if buffer.strip():
-        yield _clean_chunk(buffer)
+        yield _clean_chunk(buffer) + '\n'
+    elif buffer:
+        yield '\n'
 
 async def call_ai_to_judge_performance(user_content: str, ai_response: str) -> int:
     rag_context = await get_relevant_context(user_content)

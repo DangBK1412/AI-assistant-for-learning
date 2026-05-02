@@ -98,7 +98,7 @@ func (r *Repository) GetUserSessions(studentID uint, page, pageSize int) ([]mode
 func (r *Repository) GetMessagesBySession(sessionID uint, lastMessageID uint, pageSize int) ([]models.Message, error) {
 	var messages []models.Message
 
-	query := r.db.Where("session_id = ?", sessionID)
+	query := r.db.Where("session_id = ? AND sender_role IN ('user', 'assistant')", sessionID)
 
 	if lastMessageID > 0 {
 		query = query.Where("id < ?", lastMessageID)
@@ -123,7 +123,7 @@ func (r *Repository) Create(value interface{}) error {
 
 func (r *Repository) GetLastMessages(sessionID uint, limit int) ([]models.Message, error) {
 	var messages []models.Message
-	err := r.db.Where("session_id = ?", sessionID).
+	err := r.db.Where("session_id = ? AND sender_role IN ('user', 'assistant')", sessionID).
 		Order("id DESC").
 		Limit(limit).
 		Find(&messages).Error

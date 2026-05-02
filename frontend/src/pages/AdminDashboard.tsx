@@ -3,7 +3,7 @@ import {
   Users,
   BookOpen,
   MessageSquare,
-  Activity,
+  // Activity,
   // Settings,
   LayoutDashboard,
   ShieldCheck,
@@ -91,10 +91,10 @@ const AdminDashboard: React.FC = () => {
   };
 
   const stats: StatItem[] = [
-    { title: 'Học sinh', value: '1,245', icon: <Users />, color: 'bg-blue-500' },
-    { title: 'Bài học', value: '86', icon: <BookOpen />, color: 'bg-green-500' },
-    { title: 'Câu hỏi AI', value: '15.4K', icon: <MessageSquare />, color: 'bg-purple-500' },
-    { title: 'Hoạt động', value: '+24%', icon: <Activity />, color: 'bg-orange-500' },
+    { title: 'Học sinh', value: '10', icon: <Users />, color: 'bg-blue-500' },
+    { title: 'Bài học', value: '10', icon: <BookOpen />, color: 'bg-green-500' },
+    { title: 'Câu hỏi AI', value: '25', icon: <MessageSquare />, color: 'bg-purple-500' },
+    // { title: 'Hoạt động', value: '+24%', icon: <Activity />, color: 'bg-orange-500' },
   ];
 
   return (

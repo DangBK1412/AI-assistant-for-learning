@@ -136,13 +136,14 @@ services:
       ollama:
         condition: service_healthy
     # if you have GPU NVIDIA (comment out if you want to test CPU mode), remove comment (delete #) below:
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: 1
-              capabilities: [gpu]
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]
+    gpus: all
     profiles: ["services", "integration"]
   
   frontend:

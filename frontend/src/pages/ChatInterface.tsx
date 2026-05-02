@@ -55,12 +55,15 @@ const ChatInterface: React.FC = () => {
     setIsTyping(true);
     try {
       const history = await chatService.getChatHistory(Number(sessionId));
-      const formattedMsgs: Message[] = history.data.reverse().map((m: any) => ({
+      const formattedMsgs: Message[] = history.data
+      .reverse()
+      .filter((m: any) => m.sender_role === 'user' || m.sender_role === 'assistant') // ← thêm
+      .map((m: any) => ({
         id: m.id,
         sender: m.sender_role === 'assistant' ? 'bot' : 'user',
         text: m.content,
         timestamp: new Date(m.created_at),
-        steps: m.reasoning_steps ? (m.reasoning_steps as any) : null
+        steps: m.reasoning_steps ?? null
       }));
       setMessages(formattedMsgs);
     } catch (error) {
