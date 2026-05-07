@@ -61,7 +61,7 @@ VITE_BACKEND_API_URL=/api/v1
 
 Chạy tất cả các services (Postgres, Redis, Go Backend, AI Service Python, Nginx, Frontend):
 
-docker-compose up --build -d
+docker compose --profile services up -d
 
 Để xem logs:
 
@@ -69,7 +69,7 @@ docker-compose logs -f
 
 Để dừng các services:
 
-docker-compose down
+docker compose --profile services down
 
 4. Các Model AI được sử dụng
 

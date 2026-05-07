@@ -139,7 +139,7 @@ def process_pdf(self, doc_id, file_path):
         if len(full_text.strip()) < 5: return "No Content"
 
         text_splitter = RecursiveCharacterTextSplitter(chunk_size=500, chunk_overlap=80)
-        chunks = [clean_text(c) for c in text_splitter.split_text(full_text) if len(c.strip()) > 5]
+        chunks = [clean_text(c) for c in text_splitter.split_text(full_text) if len(c.strip()) >= 50]
 
         with psycopg.connect(DB_URL) as conn:
             register_vector(conn)
@@ -173,17 +173,16 @@ def generate_math_question(
                 ai_config = config_res.json()
             except Exception as e:
                 print(f"Không lấy được config, dùng default: {e}")
-                ai_config = {"detail_level": 3, "difficulty_level": 3, "prompt_frequency": 3}
+                ai_config = {"detail_level": 3, "difficulty_level": 3}
 
-            # Map difficulty_level (int) sang string (easy/medium/hard)
             def map_diff(lvl):
                 if lvl <= 2: return "easy"
                 if lvl >= 4: return "hard"
                 return "medium"
-            
+
             difficulty = map_diff(ai_config.get("difficulty_level", 3))
             detail_level = ai_config.get("detail_level", 3)
-            
+
             res = await client.get(f"{GO_API_URL}/topic-context/{topic_id}")
             res.raise_for_status()
             topic_context = res.json()
@@ -197,7 +196,7 @@ def generate_math_question(
                 detail_level=detail_level
             ):
                 if chunk:
-                    cleaned_chunk = clean_latex_chunk(chunk)  # ← giữ lại
+                    cleaned_chunk = clean_latex_chunk(chunk)
                     full_content += cleaned_chunk
                     redis_client.publish(channel_name, json.dumps({
                         "content": cleaned_chunk,
@@ -205,30 +204,57 @@ def generate_math_question(
                         "role": "assistant"
                     }, ensure_ascii=False))
 
+            # --- Parse JSON có cấu trúc MathEngine ---
             content_to_save = full_content
-            solution_to_save = "TBD"
-            try:
-                clean_json = re.sub(r'^```json\s*|\s*```$', '', full_content.strip(), flags=re.MULTILINE)
-                data = json.loads(clean_json)
-                content_to_save = data.get("content", full_content)
-                solution_to_save = data.get("solution", "TBD")
-            except (json.JSONDecodeError, TypeError):
-                content_match = re.search(r'"content":\s*"(.*?)(?<!\\)"', full_content, re.DOTALL)
-                solution_match = re.search(r'"solution":\s*"(.*?)(?<!\\)"', full_content, re.DOTALL)
-                if content_match:
-                    content_to_save = content_match.group(1)
-                if solution_match:
-                    solution_to_save = solution_match.group(1)
+            solution_to_save = ""
+            steps_to_save = []
+            engine_topic = ""
+            engine_params = {}
 
-            content_to_save = content_to_save.strip()
-            solution_to_save = solution_to_save.strip()
+            try:
+                clean_json = re.sub(
+                    r'^```json\s*|\s*```$', '',
+                    full_content.strip(),
+                    flags=re.MULTILINE
+                )
+                data = json.loads(clean_json)
+
+                content_to_save = data.get("question", full_content)
+                solution_to_save = data.get("solution", "")
+                steps_to_save = data.get("steps", [])
+                engine_topic = data.get("topic", "")
+                engine_params = data.get("params", {})
+
+                # Verify bằng MathEngine — nếu params hợp lệ thì có kết quả chính xác
+                if engine_topic and engine_params:
+                    from math_engine import MathEngine
+                    verify_result = MathEngine.solve(engine_topic, **engine_params)
+                    if verify_result.success:
+                        # Bổ sung steps từ SymPy nếu LLM không đủ chi tiết
+                        if len(steps_to_save) < 2:
+                            steps_to_save = verify_result.steps
+                        # Đính kèm kết quả SymPy vào solution để client dùng
+                        solution_to_save = (
+                            f"{solution_to_save}\n\n"
+                            f"**Kết quả:** ${verify_result.result_latex}$"
+                        ).strip()
+                    else:
+                        print(f"[MathEngine] Verify failed: {verify_result.error}")
+
+            except (json.JSONDecodeError, TypeError) as e:
+                print(f"[generate] JSON parse error: {e}, raw: {full_content[:200]}")
+                # Fallback: giữ nguyên text tự do
+                solution_to_save = "TBD"
 
             save_payload = {
                 "session_id": int(session_id),
                 "topic_id": int(topic_id),
                 "user_content": user_content,
-                "content": content_to_save if content_to_save else full_content,
-                "solution": solution_to_save,
+                "content": content_to_save.strip() or full_content,
+                "solution": solution_to_save.strip(),
+                "steps": steps_to_save,          # field mới — Go cần lưu
+                "engine_topic": engine_topic,    # field mới — để client gọi lại /sympy/only
+                "engine_params": engine_params,  # field mới
                 "difficulty": difficulty,
                 "is_final_gen": True
             }
@@ -239,7 +265,9 @@ def generate_math_question(
             redis_client.publish(channel_name, json.dumps({
                 "status": "completed",
                 "message_id": new_message_id,
-                "content": ""
+                "content": "",
+                "engine_topic": engine_topic,
+                "engine_params": engine_params,
             }))
             redis_client.publish(channel_name, "[DONE]")
 

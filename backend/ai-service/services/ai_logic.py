@@ -9,12 +9,15 @@ import torch
 import easyocr
 import cv2
 from PIL import Image, ImageFilter, ImageEnhance
+from sentence_transformers import SentenceTransformer
 from pgvector.psycopg import register_vector
 from typing import Any, List, Dict, Optional
 
+MODEL_LOCAL_PATH = os.getenv("MODEL_LOCAL_PATH", "/app/AI_Models/vietnamese-sbert")
 OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://ollama:11434")
 VECTOR_DB_URL = os.getenv("VECTOR_DB_URL")
 
+_embed_model: Optional[SentenceTransformer] = None
 # --- OPTIONS DÙNG CHUNG ---
 BASE_OPTIONS = {
     "repeat_penalty": 1.3,
@@ -145,13 +148,32 @@ def extract_text_with_easyocr(image_bytes):
     return "\n".join([text for (_, text, conf) in results if conf >= 0.3])
 
 
+def get_embed_model() -> SentenceTransformer:
+    global _embed_model
+    if _embed_model is None:
+        device = "cuda" if torch.cuda.is_available() and os.getenv("FORCE_CPU") != "true" else "cpu"
+        _embed_model = SentenceTransformer(MODEL_LOCAL_PATH, device=device)
+        if device == "cuda":
+            _embed_model.half()
+    return _embed_model
+
 # --- HÀM TRUY XUẤT VECTOR ---
 
 async def get_relevant_context(user_query: str, doc_id: Optional[int] = None, limit: int = 3) -> str:
+    """
+    RAG: dùng cùng SentenceTransformer với process_pdf để embed query.
+    Tránh lỗi embedding mismatch khi dùng 2 model khác nhau.
+    """
     try:
-        local_client = ollama.AsyncClient(host=OLLAMA_HOST)
-        embed_resp = await local_client.embeddings(model="nomic-embed-text", prompt=user_query)
-        query_embedding = np.array(embed_resp['embedding'], dtype=np.float32)
+        # Chạy encode trong thread pool để không block event loop
+        import asyncio
+        loop = asyncio.get_event_loop()
+        model = get_embed_model()
+        query_embedding = await loop.run_in_executor(
+            None,
+            lambda: model.encode(user_query, normalize_embeddings=True)
+        )
+        query_embedding = np.array(query_embedding, dtype=np.float32)
 
         with psycopg.connect(VECTOR_DB_URL) as conn:
             register_vector(conn)
@@ -171,7 +193,6 @@ async def get_relevant_context(user_query: str, doc_id: Optional[int] = None, li
     except Exception as e:
         print(f"!!! RAG Search Error: {e}")
         return ""
-
 
 # --- HÀM GỌI LLM CƠ BẢN ---
 
@@ -262,30 +283,76 @@ async def call_ai_stream_to_generate(
     difficulty: str = "medium",
     detail_level: int = 3
 ):
+    """
+    Sinh câu hỏi có cấu trúc khớp SolverResult của MathEngine:
+    {
+      "topic": str,          # khớp MathEngine.TOPIC_MAP key
+      "question": str,       # đề bài hiển thị cho học sinh
+      "params": dict,        # params để gọi MathEngine.solve(topic, **params)
+      "solution": str,       # lời giải tổng quát
+      "steps": [             # list[{title, content, latex}]
+        {"title": str, "content": str, "latex": str}
+      ]
+    }
+    """
     search_query = f"Bài tập {topic_context.get('name')} lớp {topic_context.get('grade')}"
     rag_context = await get_relevant_context(search_query)
 
+    # Map topic_context sang MathEngine topic key
+    TOPIC_KEY_MAP = {
+        # Lớp 6
+        "lũy thừa": "power", "ước bội": "divisibility", "ucln bcnn": "gcd_lcm",
+        "phân số": "fraction", "phần trăm": "percentage", "hình học phẳng": "geometry_2d",
+        # Lớp 7
+        "căn bậc hai": "square_root", "tỉ lệ thức": "proportion",
+        "đa thức": "polynomial_ops", "tam giác": "triangle_check",
+        # Lớp 8
+        "hằng đẳng thức": "identity", "phân thức": "rational_expr",
+        "phương trình bậc nhất": "linear_eq", "hàm số bậc nhất": "linear_fn",
+        "pythagore": "pythagorean",
+        # Lớp 9
+        "hệ phương trình": "system_linear", "bất phương trình": "linear_ineq",
+        "phương trình bậc hai": "quadratic_eq", "viét": "viet",
+        "lượng giác": "trig", "đường tròn": "circle", "hình không gian": "solid",
+    }
+
+    topic_name_lower = topic_context.get("name", "").lower()
+    engine_topic = next(
+        (v for k, v in TOPIC_KEY_MAP.items() if k in topic_name_lower),
+        "evaluate"  # fallback an toàn
+    )
+
+    diff_desc = {"easy": "cơ bản", "medium": "trung bình", "hard": "nâng cao"}.get(difficulty, "trung bình")
+
     system_prompt = (
-        "Bạn là giáo viên toán THCS. Soạn bài tập theo mẫu sau, không thêm gì khác:\n\n"
-        "## Đề bài\n\n"
-        "Cho tập hợp A = {1; 2; 3}. Tìm phần tử lớn nhất.\n\n"
-        "## Lời giải\n\n"
-        "**Bước 1:** So sánh các phần tử.\n\n"
-        "Ta có: $1 < 2 < 3$.\n\n"
-        "**Bước 2:** Kết luận.\n\n"
-        "Phần tử lớn nhất là $3$.\n\n"
-        "---\n\n"
-        "Chỉ dùng Tiếng Việt. Công thức dùng $...$. KHÔNG dùng ---, \\begin{align}, ###."
+        "Bạn là giáo viên toán THCS. Tạo 1 bài tập và trả về JSON hợp lệ theo schema sau:\n\n"
+        '{\n'
+        '  "topic": "<math_engine_topic_key>",\n'
+        '  "question": "<đề bài dạng markdown, công thức dùng $...$ hoặc $$...$$>",\n'
+        '  "params": {<tham số cụ thể để tính, ví dụ a:2, b:-5, c:3>},\n'
+        '  "solution": "<lời giải tổng quát một dòng>",\n'
+        '  "steps": [\n'
+        '    {"title": "<tên bước ngắn>", "content": "<nội dung bước>", "latex": "<LaTeX tương ứng hoặc rỗng>"}\n'
+        '  ]\n'
+        '}\n\n'
+        f'TOPIC KEY BẮT BUỘC: "{engine_topic}"\n'
+        f'PARAMS SCHEMA cho topic này:\n{_get_params_schema(engine_topic)}\n\n'
+        f'TÀI LIỆU THAM KHẢO:\n{rag_context}\n\n'
+        "QUY TẮC:\n"
+        "- Chỉ dùng Tiếng Việt\n"
+        "- params phải là số cụ thể, KHÔNG dùng biến\n"
+        '- "latex" trong steps dùng cú pháp LaTeX thuần, không bọc $\n'
+        "- Trả về JSON thuần, không markdown, không backtick"
     )
 
     user_prompt = (
-        f"Soạn 1 bài tập về '{topic_context.get('name')}' "
-        f"lớp {topic_context.get('grade')} mức {difficulty}."
+        f"Tạo bài tập chủ đề '{topic_context.get('name')}' "
+        f"lớp {topic_context.get('grade')}, mức {diff_desc}."
     )
 
     local_client = ollama.AsyncClient(host=OLLAMA_HOST)
     buffer = ""
-    FLUSH_SIZE = 80  # flush sau mỗi ~80 ký tự dù không có \n
+    FLUSH_SIZE = 80
 
     stream = await local_client.chat(
         model="qwen2.5:3b",
@@ -294,10 +361,10 @@ async def call_ai_stream_to_generate(
             {"role": "user", "content": user_prompt},
         ],
         options=merge_options({
-            "temperature": 0.15,
+            "temperature": 0.2,      # thấp hơn để JSON ổn định
             "top_p": 0.85,
             "num_predict": 1024,
-            "stop": ["```", "\\documentclass", "\\begin{document}"],
+            "stop": ["```", "\\documentclass"],
         }),
         stream=True,
     )
@@ -308,30 +375,57 @@ async def call_ai_stream_to_generate(
         chunk = part['message']['content']
         buffer += chunk
 
-        # Yield theo dòng nếu có \n
         while '\n' in buffer:
             line, buffer = buffer.split('\n', 1)
             cleaned = _clean_chunk(line)
             if cleaned:
                 yield cleaned + '\n'
             else:
-                yield '\n'  # giữ dòng trống để markdown biết paragraph break
+                yield '\n'
 
-        # Flush buffer nếu tích lũy quá FLUSH_SIZE mà không có \n
-        # Tránh tình trạng 1 đoạn dài không bao giờ được yield
         if len(buffer) >= FLUSH_SIZE:
-            # Tìm space cuối cùng để cắt tại word boundary
             last_space = buffer.rfind(' ')
             if last_space > 0 and not re.search(r'\\[a-zA-Z{]*$', buffer[:last_space]):
-                # Không cắt nếu đang giữa LaTeX command
                 yield _clean_chunk(buffer[:last_space]) + ' '
                 buffer = buffer[last_space + 1:]
 
-    # Flush phần còn lại
     if buffer.strip():
         yield _clean_chunk(buffer) + '\n'
     elif buffer:
         yield '\n'
+
+
+def _get_params_schema(topic: str) -> str:
+    """Trả về schema params cho từng topic để LLM biết cần điền gì."""
+    schemas = {
+        "power":         '{"base": int, "exponent": int}',
+        "evaluate":      '{"expr_str": "biểu thức string, ví dụ: 2+3*4"}',
+        "divisibility":  '{"n": int}',
+        "is_prime":      '{"n": int}',
+        "gcd_lcm":       '{"a": int, "b": int}',
+        "fraction":      '{"a": int, "b": int, "op": "+|-|*|/", "c": int, "d": int}',
+        "percentage":    '{"part": float, "whole": float}',
+        "geometry_2d":   '{"shape": "rectangle|square|circle|trapezoid", "a": num, "b": num}',
+        "square_root":   '{"n": "số hoặc biểu thức string"}',
+        "proportion":    '{"a": num, "b": num, "c": num, "unknown_pos": 4}',
+        "polynomial_ops":'{"p_str": "đa thức 1", "q_str": "đa thức 2", "op": "+|-|*"}',
+        "triangle_check":'{"a": num, "b": num, "c": num}',
+        "identity":      '{"identity_key": "(a+b)^2|(a-b)^2|a^2-b^2|(a+b)^3|(a-b)^3|a^3+b^3|a^3-b^3", "a_expr": str, "b_expr": str}',
+        "rational_expr": '{"num_str": str, "den_str": str, "op": "simplify|+|-|*|/"}',
+        "linear_eq":     '{"lhs_str": "vế trái", "rhs_str": "vế phải"}',
+        "linear_fn":     '{"a": num, "b": num, "x_val": num_hoặc_null}',
+        "pythagorean":   '{"a": num_hoặc_null, "b": num_hoặc_null, "c": num_hoặc_null}  # đúng 1 cái null',
+        "system_linear": '{"a1":num,"b1":num,"c1":num,"a2":num,"b2":num,"c2":num}',
+        "linear_ineq":   '{"lhs_str": str, "op": "<|<=|>|>=", "rhs_str": str}',
+        "radical":       '{"expr_str": str}',
+        "trig":          '{"angle_deg": float, "ratio": "sin|cos|tan|cot"}',
+        "quadratic_eq":  '{"a": num, "b": num, "c": num}',
+        "viet":          '{"a": num, "b": num, "c": num}',
+        "quadratic_fn":  '{"a": num, "x_val": num_hoặc_null}',
+        "circle":        '{"r": num, "chord_distance": num_hoặc_null}',
+        "solid":         '{"shape": "cylinder|cone|sphere", "r": num, "h": num}',
+    }
+    return schemas.get(topic, '{"params": "xem MathEngine docs"}')
 
 async def call_ai_to_judge_performance(user_content: str, ai_response: str) -> int:
     rag_context = await get_relevant_context(user_content)

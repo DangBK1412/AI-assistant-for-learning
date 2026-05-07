@@ -91,7 +91,7 @@ CREATE TABLE document_chunks (
     id SERIAL PRIMARY KEY,
     document_id INTEGER REFERENCES documents(id) ON DELETE CASCADE,
     content TEXT NOT NULL,                -- Đoạn text thô (chứa LaTeX)
-    embedding VECTOR(1536),                
+    embedding VECTOR(768),                
     page_number INTEGER,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
