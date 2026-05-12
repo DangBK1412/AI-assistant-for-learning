@@ -19,6 +19,7 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from services.ai_logic import call_ai_service_to_analyze, call_ai_stream_to_generate, call_ai_to_judge_performance, clean_latex_chunk
 import cv2
 import json
+from semantic_chunker import MathBookChunker
 
 current_dir = Path(__file__).resolve().parent
 root_dir = current_dir.parent.parent
@@ -39,6 +40,11 @@ redis_client = redis.from_url(CELERY_BROKER, decode_responses=True)
 
 easyocr_instance = None
 model_instance = None
+
+def _extract_retry_delay(exc_str: str, default: float = 60.0) -> float:
+    """Trích retryDelay từ message lỗi Gemini."""
+    m = re.search(r"retryDelay['\"]?\s*[:\s]+['\"]?(\d+)", exc_str)
+    return float(m.group(1)) + 5 if m else default  # +5s buffer
 
 def get_easyocr_reader():
     global easyocr_instance
@@ -102,7 +108,11 @@ def analyze_mistakes(self, session_id: int, message_id: int, student_id: int, tr
                 )
 
                 if analysis and analysis.get("has_mistake"):
-                    topic_id = analysis.get("topic_id", topics_rows[0][0] if topics_rows else 1)
+                    # Validate topic_id: use analysis result if valid, otherwise fallback to first topic or default
+                    topic_id = analysis.get("topic_id")
+                    if not topic_id or topic_id <= 0:
+                        topic_id = topics_rows[0][0] if topics_rows else 1
+                    
                     cur.execute("""
                         INSERT INTO mistake_logs (student_id, class_id, topic_id, mistake_type, message_id, metadata)
                         VALUES (%s, %s, %s, %s, %s, %s)
@@ -113,171 +123,529 @@ def analyze_mistakes(self, session_id: int, message_id: int, student_id: int, tr
 
 @app.task(name="tasks.process_pdf", bind=True, max_retries=2)
 def process_pdf(self, doc_id, file_path):
-    model = get_model()
+    model  = get_model()
     reader = get_easyocr_reader()
-    
+ 
+    # ── Resolve đường dẫn (giữ nguyên logic cũ) ──────────────────────────────
     if not os.path.exists(file_path):
-        file_name = os.path.basename(file_path)
-        docker_file_path = os.path.join("/app/uploads", file_name) 
+        file_name        = os.path.basename(file_path)
+        docker_file_path = os.path.join("/app/uploads", file_name)
         if os.path.exists(docker_file_path):
             file_path = docker_file_path
-
+ 
     try:
-        full_text = ""
+        # ── Bước 1: Trích text từng trang — OCR fallback giữ nguyên ─────────
+        page_texts = []   # list[dict]: {page, text}
         with fitz.open(file_path) as pdf_doc:
-            for page in pdf_doc:
+            for i, page in enumerate(pdf_doc):
                 page_text = page.get_text("text").strip()
-                if len(page_text) < 30: 
-                    pix = page.get_pixmap(matrix=fitz.Matrix(2, 2))
-                    img_array = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.h, pix.w, pix.n)
+ 
+                if len(page_text) < 30:
+                    # Trang scan → OCR bằng EasyOCR (giữ nguyên logic cũ)
+                    pix       = page.get_pixmap(matrix=fitz.Matrix(2, 2))
+                    img_array = np.frombuffer(
+                        pix.samples, dtype=np.uint8
+                    ).reshape(pix.h, pix.w, pix.n)
                     if pix.n == 4:
                         img_array = cv2.cvtColor(img_array, cv2.COLOR_RGBA2RGB)
-                    results = reader.readtext(img_array, detail=0)
+                    results   = reader.readtext(img_array, detail=0)
                     page_text = " ".join(results)
-                full_text += page_text + "\n"
-
-        if len(full_text.strip()) < 5: return "No Content"
-
-        text_splitter = RecursiveCharacterTextSplitter(chunk_size=500, chunk_overlap=80)
-        chunks = [clean_text(c) for c in text_splitter.split_text(full_text) if len(c.strip()) >= 50]
-
+ 
+                if page_text.strip():
+                    page_texts.append({"page": i + 1, "text": page_text})
+ 
+        if not page_texts:
+            return "No Content"
+ 
+        # ── Bước 2: Semantic chunking theo chương / mục / chủ đề ─────────────
+        chunker      = MathBookChunker(
+            min_chars    = 150,   # chunk nhỏ hơn → gộp vào chunk liền trước
+            max_chars    = 1200,  # chunk lớn hơn → tách mềm theo đoạn văn
+            overlap_chars= 120,   # overlap khi tách mềm (chỉ áp dụng nội bộ section)
+        )
+        chunk_results = chunker._split_and_build(page_texts)
+ 
+        if not chunk_results:
+            return "No Content"
+ 
+        # ── Bước 3: Embed + lưu DB ───────────────────────────────────────────
+        # to_plain_text() = "[Chương 1 > §2 > Ví dụ]\n<nội dung>"
+        # → embedding nhận được ngữ cảnh đầy đủ, tăng độ chính xác RAG
+        texts      = [c.to_plain_text() for c in chunk_results]
+        embeddings = model.encode(texts, batch_size=16, normalize_embeddings=True)
+ 
         with psycopg.connect(DB_URL) as conn:
             register_vector(conn)
             with conn.cursor() as cur:
-                cur.execute("UPDATE documents SET processing_status = 'processing' WHERE id = %s", (doc_id,))
-                embeddings = model.encode(chunks, batch_size=16)
-                data = [(doc_id, c, json.dumps(e.tolist())) for c, e in zip(chunks, embeddings)]
-                with cur.copy("COPY document_chunks (document_id, content, embedding) FROM STDIN") as copy:
-                    for row in data: copy.write_row(row)
-                cur.execute("UPDATE documents SET processing_status = 'completed' WHERE id = %s", (doc_id,))
+                cur.execute(
+                    "UPDATE documents SET processing_status = 'processing' WHERE id = %s",
+                    (doc_id,),
+                )
+ 
+                data = [
+                    (
+                        doc_id,
+                        clean_text(chunk.content),  # lưu content gốc (không header)
+                        json.dumps(emb.tolist()),
+                        chunk.chapter,
+                        chunk.section,
+                        chunk.topic,
+                        chunk.page_start,
+                        chunk.page_end,
+                        chunk.chunk_index,
+                    )
+                    for chunk, emb in zip(chunk_results, embeddings)
+                    if len(chunk.content.strip()) >= 50  # bỏ chunk quá ngắn
+                ]
+ 
+                with cur.copy(
+                    "COPY document_chunks "
+                    "(document_id, content, embedding, "
+                    " chapter, section, topic, "
+                    " page_start, page_end, chunk_index) "
+                    "FROM STDIN"
+                ) as copy:
+                    for row in data:
+                        copy.write_row(row)
+ 
+                cur.execute(
+                    "UPDATE documents SET processing_status = 'completed' WHERE id = %s",
+                    (doc_id,),
+                )
+ 
         return True
+ 
     except Exception as e:
         with psycopg.connect(DB_URL) as conn:
             with conn.cursor() as cur:
-                cur.execute("UPDATE documents SET processing_status = 'failed' WHERE id = %s", (doc_id,))
+                cur.execute(
+                    "UPDATE documents SET processing_status = 'failed' WHERE id = %s",
+                    (doc_id,),
+                )
         raise self.retry(exc=e, countdown=30)
+        
+def _is_quota_error(exc_str: str) -> bool:
+    return any(kw in exc_str for kw in [
+        "429", "RESOURCE_EXHAUSTED", "insufficient_quota",
+        "RateLimitError", "quota", "Too Many Requests"
+    ])
 
-@app.task(name="tasks.generate_math_question", bind=True, max_retries=3)
-def generate_math_question(
-    self,
-    topic_id: int,
-    session_id: int,
-    user_content: str,
-    class_id: int = None
-):
+def _fix_latex_escapes(raw: str) -> str:
+    # Fix LaTeX backslash sequences ben trong JSON string truoc khi json.loads.
+    # JSON valid escapes: \\ \" \/ \n \r \t \b
+    # KHONG bao gom \f vi \f = form feed nhung cung la prefix cua \frac
+    # => xu ly \f rieng: neu la \frac \fbox etc thi double-escape
+    result = []
+    in_string = False
+    i = 0
+ 
+    while i < len(raw):
+        ch = raw[i]
+ 
+        if ch == '"' and (i == 0 or raw[i - 1] != '\\'):
+            in_string = not in_string
+            result.append(ch)
+            i += 1
+            continue
+ 
+        if in_string and ch == '\\':
+            next_ch = raw[i + 1] if i + 1 < len(raw) else ''
+ 
+            # \f la dac biet: co the la \frac \fbox (LaTeX) hoac \f (form feed JSON)
+            # Phan biet bang cach nhin ky tu tiep theo sau \fX
+            if next_ch == 'f':
+                # Lay them 3 ky tu de check: \fra \fbo ...
+                lookahead = raw[i+2:i+5] if i+2 < len(raw) else ''
+                # Neu la \frac \fbox \forall ... thi day la LaTeX -> double escape
+                latex_f_commands = ('rac', 'box', 'ora', 'loa', 'lac')
+                if any(lookahead.startswith(x) for x in latex_f_commands):
+                    result.append('\\\\')
+                    result.append(next_ch)
+                    i += 2
+                    continue
+                # Neu khong -> giu nguyen \f (JSON form feed)
+                result.append(ch)
+                result.append(next_ch)
+                i += 2
+                continue
+ 
+            # Cac JSON escape hop le khac: \\ \" \/ \n \r \t \b \u
+            valid = set('"\\/nrtbu')
+            if next_ch in valid:
+                result.append(ch)
+                result.append(next_ch)
+                i += 2
+            else:
+                # LaTeX: \( \) \times \sqrt \left \right ... -> double backslash
+                result.append('\\\\')
+                result.append(next_ch)
+                i += 2
+            continue
+ 
+        result.append(ch)
+        i += 1
+ 
+    return ''.join(result)
+
+def _validate_and_fix_question(data: dict) -> dict:
+    """
+    Kiem tra va fix output sau khi parse JSON.
+    Dat flag _needs_regen = True neu can viet lai.
+    """
+    import re
+ 
+    issues = []
+ 
+    # --- Fix steps format ---
+    steps = data.get("steps", [])
+    if steps and isinstance(steps[0], str):
+        fixed_steps = []
+        for i, s in enumerate(steps):
+            parts = s.split(':', 1)
+            title   = parts[0].strip() if len(parts) > 1 else f"Buoc {i+1}"
+            content = parts[1].strip() if len(parts) > 1 else s.strip()
+            fixed_steps.append({"title": title, "content": content, "latex": ""})
+        data["steps"] = fixed_steps
+ 
+    # --- Detect ngon ngu la trong question va solution ---
+    def strip_latex(text: str) -> str:
+        text = re.sub(r'\$\$[\s\S]*?\$\$', '', text)
+        text = re.sub(r'\$[^$\n]*?\$', '', text)
+        return text
+ 
+    question = strip_latex(data.get("question", ""))
+    solution = strip_latex(data.get("solution", ""))
+    full_text = question + " " + solution
+ 
+    # Tieng Anh: >= 2 tu dai >= 4 ky tu
+    english_words = re.findall(r'\b[a-zA-Z]{4,}\b', full_text)
+    if len(english_words) >= 2:
+        issues.append(f"tieng_anh: {english_words[:5]}")
+ 
+    # Tieng nuoc ngoai khac (Indonesia, Malay, v.v.):
+    # Detect bang cac tu dac trung xuat hien trong loi truoc
+    foreign_markers = [
+        'dari', 'dengan', 'untuk', 'yang', 'dan',  # Indonesian/Malay
+        'de', 'la', 'les', 'des', 'une',            # French
+        'die', 'der', 'das', 'ein', 'und',          # German
+        'con', 'del', 'los', 'las', 'una',          # Spanish
+    ]
+    text_lower = full_text.lower()
+    found_foreign = [w for w in foreign_markers if f' {w} ' in f' {text_lower} ']
+    if found_foreign:
+        issues.append(f"tieng_nuoc_ngoai: {found_foreign}")
+ 
+    # --- Detect noi dung khong phu hop (tro choi, xuc xac, bong...) ---
+    # Day la dau hieu model bi "hallucinate" sang bai toan tinh huong khong thuc te THCS VN
+    off_topic_markers = [
+        'tro choi', 'trò chơi', 'xuc xac', 'xúc xắc', 'ban co', 'bàn cờ',
+        'roll', 'game', 'board', 'dice', 'spin', 'wheel',
+        'qua bong', 'quả bóng', 'nham vao', 'nhắm vào',
+    ]
+    text_nospace = re.sub(r'\s+', ' ', full_text.lower())
+    found_off = [m for m in off_topic_markers if m in text_nospace]
+    if found_off:
+        issues.append(f"off_topic: {found_off}")
+ 
+    data["_issues"]      = issues
+    data["_needs_regen"] = len(issues) > 0
+ 
+    if issues:
+        print(f"[validate] Issues found: {issues}")
+ 
+    return data
+
+def _safe_json_loads(raw: str) -> dict:
+    # Buoc 1: boc markdown fence neu co
+    clean = re.sub(r'^```json\s*|\s*```$', '', raw.strip(), flags=re.MULTILINE)
+ 
+    # Buoc 2: thu parse thang
+    try:
+        return json.loads(clean)
+    except json.JSONDecodeError:
+        pass
+ 
+    # Buoc 3: fix LaTeX backslash roi parse lai
+    try:
+        fixed = _fix_latex_escapes(clean)
+        return json.loads(fixed)
+    except json.JSONDecodeError:
+        pass
+ 
+    # Buoc 4: fix trailing comma
+    try:
+        fixed2 = re.sub(r',(\s*[}\]])', r'\1', clean)
+        return json.loads(fixed2)
+    except json.JSONDecodeError:
+        pass
+ 
+    # Buoc 5: ket hop fix escape + trailing comma
+    try:
+        fixed3 = re.sub(r',(\s*[}\]])', r'\1', _fix_latex_escapes(clean))
+        return json.loads(fixed3)
+    except json.JSONDecodeError:
+        pass
+ 
+    return {}
+
+async def _regenerate_with_ollama_vi(
+    topic_context: dict,
+    difficulty: str,
+    engine_topic: str,
+    bad_question: str,
+    issues: list,
+) -> str:
+    """
+    Khi phat hien loi trong output, yeu cau Ollama viet lai bai tap.
+    Tra ve question text thuan tieng Viet (khong phai JSON).
+    """
+    import ollama as ollama_lib
+ 
+    OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://ollama:11434")
+    local_client = ollama_lib.AsyncClient(host=OLLAMA_HOST)
+ 
+    diff_desc = {"easy": "co ban", "medium": "trung binh", "hard": "nang cao"}.get(difficulty, "trung binh")
+ 
+    issue_desc = ", ".join(issues) if issues else "co loi khong xac dinh"
+ 
+    system_prompt = (
+        "Ban la giao vien toan THCS Viet Nam. Nhiem vu: Viet 1 bai tap toan THCS.\n"
+        "YEU CAU BAT BUOC:\n"
+        "- Chi dung Tieng Viet thuan tuy, KHONG co bat ky tu tieng Anh, tieng nuoc ngoai nao\n"
+        "- Bai tap phai la toan hoc thuc su (so hoc, dai so, hinh hoc)\n"
+        "- KHONG dung tinh huong tro choi, xuc xac, ban co, qua bong\n"
+        "- Cong thuc toan dung $...$\n"
+        "- Chi tra ve de bai, khong giai thich"
+    )
+ 
+    user_prompt = (
+        f"Bai tap cu bi loi ({issue_desc}):\n{bad_question}\n\n"
+        f"Hay viet lai 1 bai tap toan chu de '{topic_context.get('name')}' "
+        f"lop {topic_context.get('grade')}, muc {diff_desc}.\n"
+        f"Topic key: {engine_topic}"
+    )
+ 
+    response = await local_client.chat(
+        model="qwen2.5:3b",
+        messages=[
+            {"role": "system", "content": system_prompt},
+            {"role": "user",   "content": user_prompt},
+        ],
+        stream=False,
+        options={"temperature": 0.1, "num_predict": 256},
+    )
+    return response["message"]["content"].strip()
+ 
+
+async def _generate_with_ollama(
+    topic_context: dict,
+    difficulty: str,
+    detail_level: int,
+    # channel_name không dùng nữa — caller tự stream sau khi parse
+) -> str:
+    """Fallback: gọi Ollama local khi cloud hết quota. Trả về raw string, KHÔNG publish Redis."""
+    import ollama as ollama_lib
+
+    OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://ollama:11434")
+    local_client = ollama_lib.AsyncClient(host=OLLAMA_HOST)
+
+    diff_desc = {"easy": "cơ bản", "medium": "trung bình", "hard": "nâng cao"}.get(difficulty, "trung bình")
+
+    system_prompt = (
+        "Bạn là giáo viên toán THCS. Tạo 1 bài tập và trả về JSON hợp lệ:\n"
+        '{"topic": str, "question": str, "params": {}, "solution": str, "steps": []}\n'
+        "QUAN TRỌNG: Trong JSON string, dùng $...$ cho LaTeX, KHÔNG dùng \\( \\).\n"
+        "Chỉ dùng Tiếng Việt. Trả về JSON thuần, không markdown, không backtick."
+    )
+    user_prompt = (
+        f"Tạo bài tập chủ đề '{topic_context.get('name')}' "
+        f"lớp {topic_context.get('grade')}, mức {diff_desc}."
+    )
+
+    full_content = ""
+    stream = await local_client.chat(
+        model="qwen2.5:3b",
+        messages=[
+            {"role": "system", "content": system_prompt},
+            {"role": "user",   "content": user_prompt},
+        ],
+        stream=True,
+        options={"temperature": 0.2, "num_predict": 1024},
+    )
+    async for part in stream:
+        chunk = part["message"]["content"] if part.get("message") else ""
+        if chunk:
+            full_content += chunk  # gom thô, KHÔNG publish ở đây
+
+    return full_content
+
+
+@app.task(name="tasks.generate_math_question", bind=True, max_retries=1)
+def generate_math_question(self, topic_id, session_id, user_content, class_id=None):
     async def _handle_generation():
         async with httpx.AsyncClient(timeout=120.0) as client:
             try:
-                config_res = await client.get(f"{GO_API_URL}/config", params={"class_id": class_id})
+                config_res = await client.get(
+                    f"{GO_API_URL}/config", params={"class_id": class_id}
+                )
                 config_res.raise_for_status()
                 ai_config = config_res.json()
             except Exception as e:
-                print(f"Không lấy được config, dùng default: {e}")
+                print(f"Khong lay duoc config, dung default: {e}")
                 ai_config = {"detail_level": 3, "difficulty_level": 3}
-
+ 
             def map_diff(lvl):
                 if lvl <= 2: return "easy"
                 if lvl >= 4: return "hard"
                 return "medium"
-
-            difficulty = map_diff(ai_config.get("difficulty_level", 3))
+ 
+            difficulty   = map_diff(ai_config.get("difficulty_level", 3))
             detail_level = ai_config.get("detail_level", 3)
-
+ 
             res = await client.get(f"{GO_API_URL}/topic-context/{topic_id}")
             res.raise_for_status()
             topic_context = res.json()
-
-            full_content = ""
+ 
             channel_name = f"chat_stream_{session_id}"
-
-            async for chunk in call_ai_stream_to_generate(
-                topic_context=topic_context,
-                difficulty=difficulty,
-                detail_level=detail_level
-            ):
-                if chunk:
-                    cleaned_chunk = clean_latex_chunk(chunk)
-                    full_content += cleaned_chunk
-                    redis_client.publish(channel_name, json.dumps({
-                        "content": cleaned_chunk,
-                        "status": "streaming",
-                        "role": "assistant"
-                    }, ensure_ascii=False))
-
-            # --- Parse JSON có cấu trúc MathEngine ---
-            content_to_save = full_content
-            solution_to_save = ""
-            steps_to_save = []
-            engine_topic = ""
-            engine_params = {}
-
+ 
+            full_raw = ""
             try:
-                clean_json = re.sub(
-                    r'^```json\s*|\s*```$', '',
-                    full_content.strip(),
-                    flags=re.MULTILINE
-                )
-                data = json.loads(clean_json)
-
-                content_to_save = data.get("question", full_content)
+                async for chunk in call_ai_stream_to_generate(
+                    topic_context=topic_context,
+                    difficulty=difficulty,
+                    detail_level=detail_level,
+                    provider=os.getenv("AI_PROVIDER", "gemini"),
+                    user_content=user_content,
+                ):
+                    full_raw += chunk
+ 
+            except Exception as stream_err:
+                if _is_quota_error(str(stream_err)):
+                    print("[Task] Cloud quota hit -> fallback Ollama local")
+                    full_raw = await _generate_with_ollama(
+                        topic_context, difficulty, detail_level
+                    )
+                else:
+                    raise stream_err
+ 
+            content_to_save  = full_raw
+            solution_to_save = ""
+            steps_to_save    = []
+            engine_topic     = ""
+            engine_params    = {}
+ 
+            data = _safe_json_loads(full_raw)
+ 
+            if data:
+                data = _validate_and_fix_question(data)
+ 
+                content_to_save  = data.get("question", full_raw)
                 solution_to_save = data.get("solution", "")
-                steps_to_save = data.get("steps", [])
-                engine_topic = data.get("topic", "")
-                engine_params = data.get("params", {})
-
-                # Verify bằng MathEngine — nếu params hợp lệ thì có kết quả chính xác
+                steps_to_save    = data.get("steps", [])
+                engine_topic     = data.get("topic", "")
+                engine_params    = data.get("params", {})
+ 
+                # Self-check: neu co loi thi viet lai bang Ollama
+                if data.get("_needs_regen"):
+                    print(f"[generate] Self-check failed, regenerating...")
+                    fixed_question = await _regenerate_with_ollama_vi(
+                        topic_context=topic_context,
+                        difficulty=difficulty,
+                        engine_topic=engine_topic,
+                        bad_question=content_to_save,
+                        issues=data.get("_issues", []),
+                    )
+                    if fixed_question:
+                        content_to_save = fixed_question
+                        print(f"[generate] Regenerated OK: {fixed_question[:100]}")
+ 
+                # MathEngine verify
                 if engine_topic and engine_params:
-                    from math_engine import MathEngine
-                    verify_result = MathEngine.solve(engine_topic, **engine_params)
-                    if verify_result.success:
-                        # Bổ sung steps từ SymPy nếu LLM không đủ chi tiết
-                        if len(steps_to_save) < 2:
-                            steps_to_save = verify_result.steps
-                        # Đính kèm kết quả SymPy vào solution để client dùng
-                        solution_to_save = (
-                            f"{solution_to_save}\n\n"
-                            f"**Kết quả:** ${verify_result.result_latex}$"
-                        ).strip()
-                    else:
-                        print(f"[MathEngine] Verify failed: {verify_result.error}")
-
-            except (json.JSONDecodeError, TypeError) as e:
-                print(f"[generate] JSON parse error: {e}, raw: {full_content[:200]}")
-                # Fallback: giữ nguyên text tự do
+                    try:
+                        from math_engine import MathEngine
+                        verify_result = MathEngine.solve(engine_topic, **engine_params)
+                        if verify_result.success:
+                            if len(steps_to_save) < 2:
+                                steps_to_save = verify_result.steps
+                            solution_to_save = (
+                                f"{solution_to_save}\n\n"
+                                f"**Ket qua:** ${verify_result.result_latex}$"
+                            ).strip()
+                    except Exception as e:
+                        print(f"[MathEngine] verify error: {e}")
+            else:
+                print(f"[generate] JSON parse failed | raw: {full_raw[:300]}")
                 solution_to_save = "TBD"
-
+ 
+            # Stream question text
+            stream_text = (content_to_save or full_raw).strip()
+            words  = stream_text.split(' ')
+            buffer = ""
+ 
+            for word in words:
+                buffer += word + ' '
+                if len(buffer) >= 40 or '\n' in buffer:
+                    cleaned = clean_latex_chunk(buffer)
+                    redis_client.publish(channel_name, json.dumps({
+                        "content": cleaned,
+                        "status":  "streaming",
+                        "role":    "assistant"
+                    }, ensure_ascii=False))
+                    buffer = ""
+                    await asyncio.sleep(0.01)
+ 
+            if buffer.strip():
+                redis_client.publish(channel_name, json.dumps({
+                    "content": clean_latex_chunk(buffer),
+                    "status":  "streaming",
+                    "role":    "assistant"
+                }, ensure_ascii=False))
+ 
             save_payload = {
-                "session_id": int(session_id),
-                "topic_id": int(topic_id),
-                "user_content": user_content,
-                "content": content_to_save.strip() or full_content,
-                "solution": solution_to_save.strip(),
-                "steps": steps_to_save,          # field mới — Go cần lưu
-                "engine_topic": engine_topic,    # field mới — để client gọi lại /sympy/only
-                "engine_params": engine_params,  # field mới
-                "difficulty": difficulty,
-                "is_final_gen": True
+                "session_id":    int(session_id),
+                "topic_id":      int(topic_id),
+                "user_content":  user_content,
+                "content":       (content_to_save or full_raw).strip(),
+                "solution":      solution_to_save.strip(),
+                "steps":         steps_to_save,
+                "engine_topic":  engine_topic,
+                "engine_params": engine_params,
+                "difficulty":    difficulty,
+                "is_final_gen":  True
             }
-            callback_res = await client.post(f"{GO_API_URL}/callback-save", json=save_payload)
+            callback_res = await client.post(
+                f"{GO_API_URL}/callback-save", json=save_payload
+            )
             callback_res.raise_for_status()
             new_message_id = callback_res.json().get("id")
-
+ 
             redis_client.publish(channel_name, json.dumps({
-                "status": "completed",
-                "message_id": new_message_id,
-                "content": "",
-                "engine_topic": engine_topic,
+                "status":        "completed",
+                "message_id":    new_message_id,
+                "content":       "",
+                "engine_topic":  engine_topic,
                 "engine_params": engine_params,
             }))
             redis_client.publish(channel_name, "[DONE]")
-
+ 
     try:
         return async_to_sync(_handle_generation)()
+ 
     except Exception as e:
-        print(f"Error in generate_math_question: {str(e)}")
-        redis_client.publish(f"chat_stream_{session_id}", json.dumps({"status": "error", "content": "Lỗi tạo đề."}))
+        err_str = str(e)
+        print(f"[Task] Error in generate_math_question: {err_str[:200]}")
+ 
+        redis_client.publish(f"chat_stream_{session_id}", json.dumps({
+            "status":  "error",
+            "content": "Loi tao de, dang thu lai..."
+        }))
         redis_client.publish(f"chat_stream_{session_id}", "[DONE]")
-        raise self.retry(exc=e, countdown=10)
+ 
+        if _is_quota_error(err_str):
+            print("[Task] Both providers exhausted, giving up (no retry)")
+            return
+ 
+        raise self.retry(exc=e, countdown=30)
 
 @app.task(name="tasks.update_mastery_score", bind=True, max_retries=3)
 def update_mastery_score(self, student_id: int, session_id: int, user_content: str, ai_response: str, topic_id: int):

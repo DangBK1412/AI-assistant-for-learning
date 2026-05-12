@@ -68,29 +68,28 @@ func (h *Handler) SendMessage(c *gin.Context) {
 
 			var temp map[string]interface{}
 			if err := json.Unmarshal([]byte(cleanData), &temp); err == nil {
-				// Lấy Content
 				if val, ok := temp["content"].(string); ok {
 					rawText = val
 				}
-
-				// Lấy InputTokens (ép kiểu an toàn từ float64 của encoding/json)
 				if it, ok := temp["input_tokens"].(float64); ok {
 					inputTokens = int(it)
 				}
-
-				// Lấy OutputTokens
 				if ot, ok := temp["output_tokens"].(float64); ok {
 					outputTokens = int(ot)
 				}
 			} else {
-				// Nếu Service gửi text thuần không phải JSON
 				rawText = cleanData
+			}
+
+			status := "streaming"
+			if s, ok := temp["status"].(string); ok {
+				status = s
 			}
 
 			msg := StreamResponse{
 				Content:      rawText,
 				Role:         "assistant",
-				Status:       "streaming",
+				Status:       status, // ← thêm dòng này
 				InputTokens:  inputTokens,
 				OutputTokens: outputTokens,
 			}

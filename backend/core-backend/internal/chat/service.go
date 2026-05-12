@@ -1,7 +1,6 @@
 package chat
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -11,7 +10,6 @@ import (
 	"mime/multipart"
 	"net/http"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -27,19 +25,8 @@ import (
 var milestoneRe = regexp.MustCompile(
 	`(?i)(đáp án|kết quả|em làm được|bài \d+|câu \d+|giải xong|có phải|là gì|có đúng không|phải không|đúng không)`)
 
-// var foreignCharRe = regexp.MustCompile(`[\x{4e00}-\x{9fff}\x{0400}-\x{04ff}]+`)
-
-// func sanitizeChunk(chunk string) string {
-// 	// Thay bằng space thay vì xóa trắng — tránh các token dính vào nhau
-// 	result := foreignCharRe.ReplaceAllString(chunk, " ")
-// 	// Dọn multiple spaces
-// 	spaceRe := regexp.MustCompile(`\s{2,}`)
-// 	return spaceRe.ReplaceAllString(result, " ")
-// }
-
 type ChatService interface {
 	ProcessMessageStream(sessionID, studentID, classID uint, content string, dataChan chan<- string, isGenMode bool) error
-	// ProcessMessageMock(sessionID uint, studentID uint, classID uint, content string) (*models.Message, error)
 	CreateNewChatSession(studentID uint, classID *uint, title string) (*models.ChatSession, error)
 	ProcessImageUpload(dto UploadImageDTO) (map[string]interface{}, error)
 	GetTokenCount(text string) int
@@ -124,7 +111,6 @@ func (s *Service) GetTopicIDBySession(sessionID uint) uint {
 
 func buildModeInstruction(mode AIMode) string {
 	switch mode {
-
 	case ModeConfirm:
 		return `
 Bạn đang ở chế độ KIỂM TRA KẾT QUẢ.
@@ -133,7 +119,6 @@ Bạn đang ở chế độ KIỂM TRA KẾT QUẢ.
 - KHÔNG giải dài dòng
 - Trả lời tối đa 2 câu
 `
-
 	case ModeHint:
 		return `
 Bạn đang ở chế độ GỢI Ý.
@@ -141,7 +126,6 @@ Bạn đang ở chế độ GỢI Ý.
 - Chỉ hướng dẫn từng bước nhỏ
 - Đặt câu hỏi gợi mở nếu cần
 `
-
 	case ModeSolve:
 		return `
 Bạn đang ở chế độ GIẢI BÀI.
@@ -149,7 +133,6 @@ Bạn đang ở chế độ GIẢI BÀI.
 - Dùng LaTeX $...$
 - Trình bày rõ ràng như giáo viên
 `
-
 	default:
 		return ""
 	}
@@ -167,11 +150,9 @@ KHÔNG ra thêm bài tập mới. KHÔNG hỏi thêm câu hỏi. Chỉ nhận x�
 		systemPrompt = s.aiConfigService.BuildSystemPrompt(config)
 	}
 
-	// --- MODE DETECTION ---
 	mode := detectAIMode(content)
 	modeInstruction := buildModeInstruction(mode)
 
-	// --- TEMPERATURE ---
 	temperature := 0.7
 	if config != nil {
 		temperature = s.aiConfigService.MapDifficultyToTemp(config.DifficultyLevel)
@@ -188,7 +169,6 @@ KHÔNG ra thêm bài tập mới. KHÔNG hỏi thêm câu hỏi. Chỉ nhận x�
 
 	log.Printf("[AI MODE] %s | content: %s", mode, content)
 
-	// --- BƯỚC 1: SAVE USER ---
 	userMsg := &models.Message{
 		SessionID:  sessionID,
 		SenderRole: "user",
@@ -198,11 +178,9 @@ KHÔNG ra thêm bài tập mới. KHÔNG hỏi thêm câu hỏi. Chỉ nhận x�
 		return fmt.Errorf("failed to save user message: %w", err)
 	}
 
-	// --- BƯỚC 2: CONTEXT ---
 	const windowSize = 10
 	history, _ := s.repo.GetLastMessages(sessionID, windowSize)
 
-	// --- BUILD AI MESSAGES ---
 	aiMessages := []map[string]string{
 		{
 			"role":    "system",
@@ -210,7 +188,6 @@ KHÔNG ra thêm bài tập mới. KHÔNG hỏi thêm câu hỏi. Chỉ nhận x�
 		},
 	}
 
-	// append history (đã có user message mới)
 	for _, m := range history {
 		aiMessages = append(aiMessages, map[string]string{
 			"role":    m.SenderRole,
@@ -218,7 +195,6 @@ KHÔNG ra thêm bài tập mới. KHÔNG hỏi thêm câu hỏi. Chỉ nhận x�
 		})
 	}
 
-	// --- TOKEN COUNT ---
 	inputContentForToken := ""
 	for _, m := range aiMessages {
 		inputContentForToken += m["content"] + " "
@@ -231,17 +207,16 @@ KHÔNG ra thêm bài tập mới. KHÔNG hỏi thêm câu hỏi. Chỉ nhận x�
 	})
 	dataChan <- string(initialMeta)
 
-	// --- CALL AI SERVICE ---
 	reqBody := map[string]interface{}{
 		"model":       "qwen2.5:3b",
 		"messages":    aiMessages,
-		"stream":      true,
+		"stream":      false,
 		"temperature": temperature,
 	}
 
 	jsonData, _ := json.Marshal(reqBody)
 
-	req, err := http.NewRequest("POST", s.AIServiceURL+"/v1/chat/completions", bytes.NewBuffer(jsonData))
+	req, err := http.NewRequest("POST", s.AIServiceURL+"/v1/chat/agent", bytes.NewBuffer(jsonData))
 	if err != nil {
 		return err
 	}
@@ -257,49 +232,35 @@ KHÔNG ra thêm bài tập mới. KHÔNG hỏi thêm câu hỏi. Chỉ nhận x�
 	}
 	defer resp.Body.Close()
 
-	// --- STREAM ---
-	reader := bufio.NewReader(resp.Body)
-	var fullContent bytes.Buffer
-	outputTokenCount := 0
-
-	for {
-		line, err := reader.ReadString('\n')
-		if err != nil {
-			if err == io.EOF {
-				break
-			}
-			return err
-		}
-
-		line = strings.TrimSpace(line)
-		if line == "" || line == "data: [DONE]" {
-			continue
-		}
-
-		if strings.HasPrefix(line, "data: ") {
-			dataStr := strings.TrimPrefix(line, "data: ")
-
-			var chunk struct {
-				Content string `json:"content"`
-			}
-
-			if err := json.Unmarshal([]byte(dataStr), &chunk); err == nil {
-				fullContent.WriteString(chunk.Content)
-
-				outputTokenCount = s.GetTokenCount(fullContent.String())
-
-				payload, _ := json.Marshal(map[string]interface{}{
-					"content":       chunk.Content,
-					"output_tokens": outputTokenCount,
-					"input_tokens":  inputTokenCount,
-				})
-
-				dataChan <- string(payload)
-			}
-		}
+	bodyBytes, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return err
 	}
 
-	// --- SAVE ASSISTANT ---
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("AI Service returned status %d: %s", resp.StatusCode, string(bodyBytes))
+	}
+
+	var agentResp struct {
+		Response    string `json:"response"`
+		ActionTaken string `json:"action_taken"`
+	}
+	if err := json.Unmarshal(bodyBytes, &agentResp); err != nil {
+		return err
+	}
+
+	fullContent := bytes.NewBufferString(agentResp.Response)
+	outputTokenCount := s.GetTokenCount(fullContent.String())
+
+	payload, _ := json.Marshal(map[string]interface{}{
+		"content":       agentResp.Response,
+		"output_tokens": outputTokenCount,
+		"input_tokens":  inputTokenCount,
+		"status":        "completed",
+	})
+
+	dataChan <- string(payload)
+
 	if fullContent.Len() > 0 {
 		aiMsg := &models.Message{
 			SessionID:  sessionID,
@@ -322,18 +283,13 @@ KHÔNG ra thêm bài tập mới. KHÔNG hỏi thêm câu hỏi. Chỉ nhận x�
 }
 
 func (s *Service) triggerAnalyzeIfNeeded(sessionID, studentID uint, userContent string, userMsgID uint) {
-	// 1. Kiểm tra xem đây có phải là một câu trả lời bài tập không?
-	// Thêm các dấu hiệu như có số, có kết quả cụ thể, hoặc bắt đầu bằng "bài 1 là..."
 	isAnswering := regexp.MustCompile(`(?i)(\d+|là|bằng|kết quả|đáp án)`).MatchString(userContent)
 
-	// 2. Chỉ trigger khi User thực sự đang làm bài (isGenMode được kích hoạt từ trước đó)
-	// Hoặc tin nhắn có chứa các từ khóa cột mốc quan trọng
 	if isAnswering && s.checkMilestone(userContent) {
 		s.celeryClient.Delay("analyze_mistakes", sessionID, userMsgID, studentID, "milestone")
 		return
 	}
 
-	// 3. Đối với Repetition (Spam), chỉ trigger khi số lượng tin nhắn quá lớn
 	if s.checkRepetition(sessionID, studentID) {
 		s.celeryClient.Delay("analyze_mistakes", sessionID, userMsgID, studentID, "repetition")
 	}
@@ -358,10 +314,6 @@ func (s *Service) CreateNewChatSession(studentID uint, classID *uint, title stri
 	if title == "" {
 		title = "New Chat Session - " + time.Now().Format("02/01 15:04")
 	}
-
-	// if s.repo == nil {
-	// 	return nil, fmt.Errorf("ChatRepository is not initialized")
-	// }
 
 	cID := classID
 
@@ -413,14 +365,12 @@ func (s *Service) ProcessImageUpload(dto UploadImageDTO) (map[string]interface{}
 
 	dto.File.Seek(0, io.SeekStart)
 
-	// Tạo form-data để gửi sang Python
 	body := &bytes.Buffer{}
 	writer := multipart.NewWriter(body)
 	part, _ := writer.CreateFormFile("image", dto.FileHeader.Filename)
 	io.Copy(part, dto.File)
 	writer.Close()
 
-	// Gửi request sang Python AI Service
 	req, _ := http.NewRequest("POST", s.AIServiceURL+"/v1/chat/solve-image", body)
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 
@@ -430,13 +380,11 @@ func (s *Service) ProcessImageUpload(dto UploadImageDTO) (map[string]interface{}
 	}
 	defer resp.Body.Close()
 
-	// Parse kết quả từ Python
 	var aiResult map[string]interface{}
 	if err := json.NewDecoder(resp.Body).Decode(&aiResult); err != nil {
 		return nil, err
 	}
 
-	// Gán thêm image_url để frontend hiển thị ảnh vừa upload
 	aiResult["image_url"] = path
 
 	return aiResult, nil
@@ -468,17 +416,6 @@ func (s *Service) HandleUserMessage(repo ChatRepository, session *models.ChatSes
 	if err := repo.SaveMessage(msg); err != nil {
 		return fmt.Errorf("failed to save user message: %w", err)
 	}
-
-	// triggerType := s.getTriggerType(session, msg)
-	// if triggerType == "" {
-	// 	return nil
-	// }
-
-	// err := s.pushAnalyzeTask(session, msg.ID, triggerType)
-	// if err != nil {
-	// 	log.Printf("[Celery] Error pushing analyze task: %v", err)
-	// }
-
 	return nil
 }
 
@@ -486,80 +423,169 @@ func (s *Service) ProcessMessageWithDetection(sessionID uint, studentID uint, co
 	if s.detectExerciseRequest(content) {
 		grade, err := s.academicService.GetStudentGradeByStudentID(studentID)
 		if err != nil || grade == 0 {
-			log.Printf("Warning: Could not find grade for student %d, defaulting to grade 6", studentID)
 			grade = 6
 		}
-
+ 
 		topicID := uint(1)
 		topics, err := s.repo.GetTopicsByGrade(grade)
 		if err != nil {
 			log.Printf("DB Error when getting topics: %v", err)
 		}
-
+ 
 		if len(topics) > 0 {
-			foundID := s.ClassifyTopic(content, topics)
+			classifyContent := content
+ 
+			// Resolve anaphora: "chu de nay" -> lay history
+			if s.hasAnaphoraReference(content) {
+				// Thu lay topic tu Redis truoc (nhanh nhat)
+				cachedTopicID := s.GetSessionCurrentTopic(sessionID)
+				if cachedTopicID != 0 {
+					topicID = cachedTopicID
+					log.Printf("[ClassifyTopicRAG] Using cached topic_id=%d from Redis", topicID)
+					goto pushTask
+				}
+ 
+				// Fallback: lay history de classify
+				history, _ := s.repo.GetLastMessages(sessionID, 5)
+				if len(history) > 0 {
+					var contextParts []string
+					for _, m := range history {
+						contextParts = append(contextParts, m.Content)
+					}
+					contextParts = append(contextParts, content)
+					classifyContent = strings.Join(contextParts, " ")
+				}
+			}
+ 
+			foundID := s.ClassifyTopicRAG(classifyContent, topics)
 			if foundID != 0 {
 				topicID = foundID
-				log.Printf("AI Selected TopicID: %d", topicID)
+				log.Printf("[ClassifyTopicRAG] Selected TopicID: %d", topicID)
 			} else {
-				topicID = topics[0].ID
-				log.Printf("AI failed to classify. Falling back to first topic ID: %d", topicID)
+				// Last resort: dung cached topic neu co
+				if cached := s.GetSessionCurrentTopic(sessionID); cached != 0 {
+					topicID = cached
+					log.Printf("[ClassifyTopicRAG] Fallback to cached topic_id=%d", topicID)
+				} else {
+					topicID = topics[0].ID
+					log.Printf("[ClassifyTopicRAG] Fallback to first topic ID: %d", topicID)
+				}
 			}
-		} else {
-			log.Printf("CRITICAL: No topics found for grade %d in Database!", grade)
 		}
-
+ 
+	pushTask:
 		session, _ := s.repo.GetSessionByID(sessionID)
 		classID := uint(1)
 		if session != nil && session.ClassID != nil {
 			classID = *session.ClassID
 		}
-
-		// var systemPrompt string
-		// if s.aiConfigService != nil {
-		// 	config, cfgErr := s.aiConfigService.GetEffectiveConfig(classID)
-		// 	if cfgErr == nil && config != nil {
-		// 		systemPrompt = s.aiConfigService.BuildSystemPrompt(config)
-		// 	}
-		// }
-
-		// content = fmt.Sprintf("%s\n\n%s", systemPrompt, content)
+ 
 		err = s.PushGenQuestionTask(topicID, sessionID, content, classID)
 		if err != nil {
 			log.Printf("Push Task Error: %v", err)
 			s.sendSystemMessage(dataChan, "Hệ thống đang bận xử lý, vui lòng đợi giây lát.")
 		}
-
+ 
 		s.ListenRedisAndStream(sessionID, dataChan)
 		return
 	}
-
+ 
+	// Detect hoc sinh dang nop dap an
 	effectiveGenMode := isGenMode
-
-	isMultipleAnswers := strings.Contains(strings.ToLower(content), "bài") || strings.Contains(content, ":")
-
+ 
 	if !effectiveGenMode {
-		// Nếu khớp Milestone HOẶC có cấu trúc liệt kê bài tập
-		// VÀ Lịch sử có dấu hiệu AI đã giao bài
-		if (s.checkMilestone(content) || isMultipleAnswers) && s.isAnsweringExtended(sessionID) {
-			effectiveGenMode = true
-			log.Printf("[EduAI] User gửi danh sách đáp án. Kích hoạt phân tích Mastery tập trung.")
+		// Check Redis: co topic dang active khong?
+		activeTopicID := s.GetSessionCurrentTopic(sessionID)
+		if activeTopicID != 0 {
+			// Co topic active → co the hoc sinh dang tra loi bai tap
+			// Kiem tra them: content co dang nop dap an khong
+			if s.isSubmittingAnswer(content) {
+				effectiveGenMode = true
+				log.Printf("[EduAI] Detected answer submission for topic_id=%d", activeTopicID)
+			}
+		} else {
+			// Khong co Redis topic → dung logic cu
+			isMultipleAnswers := strings.Contains(strings.ToLower(content), "bài") || strings.Contains(content, ":")
+			if (s.checkMilestone(content) || isMultipleAnswers) && s.isAnsweringExtended(sessionID) {
+				effectiveGenMode = true
+			}
 		}
 	}
-
+ 
 	session, _ := s.repo.GetSessionByID(sessionID)
 	classID := uint(1)
 	if session != nil && session.ClassID != nil {
 		classID = *session.ClassID
 	}
-
+ 
 	if err := s.ProcessMessageStream(sessionID, studentID, classID, content, dataChan, effectiveGenMode); err != nil {
 		log.Printf("Stream error: %v", err)
 		dataChan <- `{"status": "error", "content": "Lỗi kết nối AI"}`
 	}
 }
 
-// Helper để format tin nhắn hệ thống gửi về SSE
+func (s *Service) isSubmittingAnswer(content string) bool {
+	c := strings.ToLower(strings.TrimSpace(content))
+ 
+	// Pattern kiet qua / dap an ro rang
+	answerPatterns := []string{
+		"kết quả", "ket qua",
+		"đáp án", "dap an",
+		"bằng", "bang",
+		"= ", "là ",
+		"em nghĩ", "em nghi",
+		"em làm được", "em lam duoc",
+		"giải được", "giai duoc",
+		"tính ra", "tinh ra",
+	}
+ 
+	for _, p := range answerPatterns {
+		if strings.Contains(c, p) {
+			return true
+		}
+	}
+ 
+	// Chi co so va dau phay/cach → likely la dap an
+	// VD: "-5 -2 0 3 7" hoac "1, 2, 3"
+	numericOnly := regexp.MustCompile(`^[\d\s\,\.\-\+\/\(\)]+$`)
+	if numericOnly.MatchString(strings.TrimSpace(content)) && len(content) > 1 {
+		return true
+	}
+ 
+	return false
+}
+
+// hasAnaphoraReference kiem tra cau co chua tham chieu nguoc (anaphora) khong
+func (s *Service) hasAnaphoraReference(content string) bool {
+	c := strings.ToLower(content)
+	patterns := []string{
+		"chủ đề này", "chu de nay",
+		"chủ đề đó", "chu de do",
+		"bài này", "bai nay",
+		"cái này", "cai nay",
+		"phần này", "phan nay",
+		"topic này",
+		"chủ đề trên", "chu de tren",
+		"nội dung này", "noi dung nay",
+		"vừa hỏi", "vua hoi",
+		"vừa học", "vua hoc",
+		"đó", // "chu de do", "bai do"
+	}
+	for _, p := range patterns {
+		if strings.Contains(c, p) {
+			return true
+		}
+	}
+	return false
+}
+ 
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
 func (s *Service) sendSystemMessage(dataChan chan string, msg string) {
 	payload := map[string]string{"content": msg}
 	b, _ := json.Marshal(payload)
@@ -568,7 +594,6 @@ func (s *Service) sendSystemMessage(dataChan chan string, msg string) {
 
 func (s *Service) detectExerciseRequest(content string) bool {
 	c := strings.ToLower(content)
-	// Regex nhận diện các cụm từ phổ biến
 	patterns := []string{
 		`tạo.*(bài tập|câu hỏi|đề)`,
 		`cho.*(bài|đề|câu hỏi)`,
@@ -592,32 +617,31 @@ func (s *Service) detectExerciseRequest(content string) bool {
 func (s *Service) PushGenQuestionTask(topicID uint, sessionID uint, userContent string, classID uint) error {
 	args := []interface{}{topicID, sessionID, userContent, classID}
 	_, err := s.celeryClient.Delay("tasks.generate_math_question", args...)
-	return err
+	if err != nil {
+		return err
+	}
+
+	// Luu topic hien tai vao Redis de resolve anaphora va detect gen mode
+	conn := s.redisPool.Get()
+	defer conn.Close()
+	key := fmt.Sprintf("session_topic:%d", sessionID)
+	conn.Do("SET", key, topicID)
+	conn.Do("EXPIRE", key, 3600) // 1 gio
+
+	log.Printf("[PushGenQuestionTask] Saved topic_id=%d for session=%d", topicID, sessionID)
+	return nil
 }
-
-// func (s *Service) getTriggerType(session *models.ChatSession, msg *models.Message) string {
-// 	isMilestone := s.checkMilestone(msg.Content)
-// 	isRepetitive := s.checkRepetition(session.ID, session.StudentID)
-
-// 	if isMilestone {
-// 		return "milestone"
-// 	}
-// 	if isRepetitive {
-// 		return "repetition"
-// 	}
-// 	return ""
-// }
-
-// func (s *Service) pushAnalyzeTask(session *models.ChatSession, msgID uint, triggerType string) error {
-// 	_, err := s.celeryClient.Delay(
-// 		"analyze_mistakes",
-// 		session.ID,
-// 		msgID,
-// 		session.StudentID,
-// 		triggerType,
-// 	)
-// 	return err
-// }
+func (s *Service) GetSessionCurrentTopic(sessionID uint) uint {
+	conn := s.redisPool.Get()
+	defer conn.Close()
+ 
+	key := fmt.Sprintf("session_topic:%d", sessionID)
+	val, err := redis.Uint64(conn.Do("GET", key))
+	if err != nil {
+		return 0
+	}
+	return uint(val)
+}
 
 func (s *Service) checkMilestone(content string) bool {
 	return milestoneRe.MatchString(content)
@@ -627,7 +651,6 @@ func (s *Service) checkRepetition(sessionID, studentID uint) bool {
 	conn := s.redisPool.Get()
 	defer conn.Close()
 
-	// Key lưu số lượng tin nhắn của student cho session này
 	key := fmt.Sprintf("count:session:%d:student:%d", sessionID, studentID)
 
 	count, err := redis.Int(conn.Do("INCR", key))
@@ -635,10 +658,8 @@ func (s *Service) checkRepetition(sessionID, studentID uint) bool {
 		return false
 	}
 
-	// Set expire để dọn dẹp sau 24h
 	conn.Do("EXPIRE", key, 86400)
 
-	// Trigger nếu chạm mốc 5, 10, 15... (để tránh trigger liên tục mọi tin nhắn sau mốc 5)
 	return count >= 5 && count%5 == 0
 }
 
@@ -660,11 +681,52 @@ func (s *Service) ListenRedisAndStream(sessionID uint, dataChan chan string) {
 		switch v := psc.Receive().(type) {
 		case redis.Message:
 			payload := string(v.Data)
+
 			if payload == "[DONE]" {
 				log.Printf("[Redis] Stream [DONE] for session %d", sessionID)
-				return // return thôi — defer close(dataChan) ở caller sẽ xử lý
+				return
 			}
-			dataChan <- fmt.Sprintf("data: %s\n\n", payload)
+
+			var msg map[string]interface{}
+			if err := json.Unmarshal([]byte(payload), &msg); err != nil {
+				dataChan <- payload
+				continue
+			}
+
+			status, _ := msg["status"].(string)
+
+			if status == "completed" {
+				b, _ := json.Marshal(map[string]interface{}{
+					"status":        "completed",
+					"message_id":    msg["message_id"],
+					"engine_topic":  msg["engine_topic"],
+					"engine_params": msg["engine_params"],
+					"content":       "",
+				})
+				dataChan <- string(b)
+				return
+			}
+
+			if status == "error" {
+				errMsg, _ := msg["content"].(string)
+				b, _ := json.Marshal(map[string]interface{}{
+					"status":  "error",
+					"content": errMsg,
+				})
+				dataChan <- string(b)
+				return
+			}
+
+			textContent, _ := msg["content"].(string)
+			if textContent == "" {
+				continue
+			}
+
+			b, _ := json.Marshal(map[string]interface{}{
+				"content": textContent,
+				"status":  "streaming",
+			})
+			dataChan <- string(b)
 
 		case error:
 			log.Printf("[Redis] Error: %v", v)
@@ -673,82 +735,60 @@ func (s *Service) ListenRedisAndStream(sessionID uint, dataChan chan string) {
 	}
 }
 
-func (s *Service) ClassifyTopic(content string, topics []models.Topic) uint {
-	// Build topic list string
-	var sb strings.Builder
-	topicIDs := make(map[uint]bool)
-	for _, t := range topics {
-		sb.WriteString(fmt.Sprintf("%d. %s\n", t.ID, t.TopicName))
-		topicIDs[t.ID] = true
+// ClassifyTopicRAG - thay the ClassifyTopic cu
+// Goi Python /classify-topic-rag voi full topic list
+// Python dung keyword match + RAG vector search de chon topic chinh xac
+func (s *Service) ClassifyTopicRAG(content string, topics []models.Topic) uint {
+	type TopicItem struct {
+		ID   uint   `json:"id"`
+		Name string `json:"name"`
 	}
 
-	rawID, err := s.callPythonClassify(content, sb.String())
+	topicItems := make([]TopicItem, len(topics))
+	for i, t := range topics {
+		topicItems[i] = TopicItem{ID: t.ID, Name: t.TopicName}
+	}
+
+	payload := map[string]interface{}{
+		"user_content": content,
+		"topics":       topicItems,
+	}
+	jsonData, _ := json.Marshal(payload)
+
+	url := fmt.Sprintf("%s/v1/chat/classify-topic-rag", s.AIServiceURL)
+	resp, err := s.HTTPClient.Post(url, "application/json", bytes.NewBuffer(jsonData))
 	if err != nil {
-		log.Printf("[Classify] HTTP error: %v", err)
+		log.Printf("[ClassifyTopicRAG] HTTP error: %v", err)
 		return 0
-	}
-
-	log.Printf("[Classify] Raw AI response: %q", rawID)
-
-	re := regexp.MustCompile(`\d+`)
-	matches := re.FindAllString(rawID, -1)
-
-	// Thử từng số từ đầu — số hợp lệ đầu tiên nằm trong danh sách topic
-	for _, m := range matches {
-		id, _ := strconv.ParseUint(m, 10, 32)
-		if topicIDs[uint(id)] {
-			log.Printf("[Classify] Valid topic ID found: %d", id)
-			return uint(id)
-		}
-	}
-
-	log.Printf("[Classify] No valid topic ID in response %q", rawID)
-	return 0
-}
-
-func (s *Service) callPythonClassify(userContent string, topicListStr string) (string, error) {
-	// Prompt gọn hơn - không lặp lại "ID:" nhiều lần để tránh confuse model nhỏ
-	prompt := fmt.Sprintf(
-		"Chọn chủ đề toán phù hợp nhất với câu sau. Chỉ trả về đúng 1 số nguyên.\n\nDanh sách:\n%s\n\nCâu: \"%s\"\n\nID:",
-		topicListStr, userContent,
-	)
-
-	requestBody, _ := json.Marshal(map[string]interface{}{
-		"prompt": prompt,
-		"model":  "qwen2.5:3b",
-	})
-
-	url := fmt.Sprintf("%s/v1/chat/classify", s.AIServiceURL)
-	resp, err := s.HTTPClient.Post(url, "application/json", bytes.NewBuffer(requestBody))
-	if err != nil {
-		return "", fmt.Errorf("classify HTTP error: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		return "", fmt.Errorf("classify returned %d: %s", resp.StatusCode, string(body))
+		log.Printf("[ClassifyTopicRAG] Error status %d: %s", resp.StatusCode, string(body))
+		return 0
 	}
-
-	bodyBytes, _ := io.ReadAll(resp.Body)
 
 	var result struct {
-		Choices []struct {
-			Message struct {
-				Content string `json:"content"`
-			} `json:"message"`
-		} `json:"choices"`
+		TopicID uint   `json:"topic_id"`
+		Method  string `json:"method"`
+		Score   int    `json:"score"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		log.Printf("[ClassifyTopicRAG] Decode error: %v", err)
+		return 0
 	}
 
-	if err := json.Unmarshal(bodyBytes, &result); err == nil && len(result.Choices) > 0 {
-		return result.Choices[0].Message.Content, nil
-	}
+	log.Printf("[ClassifyTopicRAG] topic_id=%d method=%s score=%d", result.TopicID, result.Method, result.Score)
+	return result.TopicID
+}
 
-	return string(bodyBytes), nil
+// ClassifyTopic - giu lai de khong break code cu, goi ClassifyTopicRAG
+func (s *Service) ClassifyTopic(content string, topics []models.Topic) uint {
+	return s.ClassifyTopicRAG(content, topics)
 }
 
 func (s *Service) isAnsweringExtended(sessionID uint) bool {
-	// Chỉ lấy 3 tin gần nhất thay vì 5
 	history, _ := s.repo.GetMessagesBySession(sessionID, 0, 3)
 
 	for _, m := range history {
@@ -760,7 +800,6 @@ func (s *Service) isAnsweringExtended(sessionID uint) bool {
 }
 
 func (s *Service) containsExerciseKeywords(text string) bool {
-	// Các từ khóa AI hay dùng khi ra đề cho học sinh TDTU/EduAI
 	indicators := []string{"?", "hãy giải", "tính", "tìm x", "đáp án là gì", "bài tập:"}
 	t := strings.ToLower(text)
 	for _, ind := range indicators {

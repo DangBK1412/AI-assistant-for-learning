@@ -1,7 +1,9 @@
+import logging
 import os
 import io
 import json
 import re
+import unicodedata
 import ollama
 import psycopg
 import numpy as np
@@ -12,10 +14,12 @@ from PIL import Image, ImageFilter, ImageEnhance
 from sentence_transformers import SentenceTransformer
 from pgvector.psycopg import register_vector
 from typing import Any, List, Dict, Optional
+from services.api_ai import call_ai_agent
 
 MODEL_LOCAL_PATH = os.getenv("MODEL_LOCAL_PATH", "/app/AI_Models/vietnamese-sbert")
 OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://ollama:11434")
 VECTOR_DB_URL = os.getenv("VECTOR_DB_URL")
+log = logging.getLogger(__name__)
 
 _embed_model: Optional[SentenceTransformer] = None
 # --- OPTIONS DÙNG CHUNG ---
@@ -27,7 +31,6 @@ BASE_OPTIONS = {
 
 def merge_options(extra: dict) -> dict:
     return {**BASE_OPTIONS, **extra}
-
 
 # --- EASYOCR SINGLETON ---
 # Dùng singleton để không load model mỗi lần gọi (tốn ~3-5s mỗi lần init)
@@ -47,8 +50,6 @@ def get_ocr_reader():
 
     return _ocr_reader
 
-import re
-
 
 async def preload_llm():
     client = ollama.AsyncClient(host="http://ollama:11434")
@@ -61,7 +62,6 @@ async def preload_embedded_models():
     client = ollama.AsyncClient(host="http://ollama:11434")
     await client.embeddings(model="nomic-embed-text", prompt="test")
     
-# ai_logic.py
 def clean_latex_chunk(chunk: str) -> str:
     # Chỉ xóa Cyrillic/Hán nằm NGOÀI LaTeX block
     # Tách phần LaTeX ($...$, $$...$$) ra trước, chỉ xử lý phần text thuần
@@ -87,7 +87,208 @@ def clean_latex_chunk(chunk: str) -> str:
     # Regex số lặp: chỉ áp dụng cho số <= 3 chữ số để tránh xóa năm học
     result = re.sub(r'\b(\d{1,3})\1\b', r'\1', result)
     
+    result = re.sub(r'([a-zA-ZÀ-ỹ\d])([.,:;!?])([a-zA-ZÀ-ỹ])', r'\1\2 \3', result)
+    result = re.sub(r'([.!?])([A-ZÀÁÂÃÈÉÊÌÍÒÓÔÕÙÚÝĂĐƠƯ])', r'\1 \2', result)
+    
     return result.strip()
+
+def _detect_output_issues(text: str) -> list[str]:
+    """
+    Rule-based: phát hiện lỗi nhanh, không tốn LLM call.
+    Trả về list mô tả lỗi cụ thể để LLM biết cần sửa gì.
+    """
+    issues = []
+
+    # Tách LaTeX block ra trước để không check nhầm ký tự trong công thức
+    text_no_latex = re.sub(r'\$\$[\s\S]*?\$\$|\$[^$\n]*?\$', '', text)
+
+    # 1. Ký tự Hán / Cyrillic lọt vào ngoài LaTeX block
+    if re.search(r'[\u4e00-\u9fff\u0400-\u04ff]', text_no_latex):
+        issues.append("chứa ký tự Hán hoặc Cyrillic ngoài công thức toán")
+
+    # 2. Tiếng Anh chiếm quá nhiều (> 35% số từ ngoài LaTeX)
+    english_words = re.findall(r'\b[a-zA-Z]{4,}\b', text_no_latex)
+    total_words   = len(text_no_latex.split())
+    if total_words > 8 and len(english_words) / total_words > 0.35:
+        issues.append(
+            f"quá nhiều tiếng Anh ({', '.join(english_words[:4])}...) — "
+            "phải viết hoàn toàn bằng Tiếng Việt"
+        )
+
+    # 3. Dùng sai delimiter LaTeX: \( \) thay vì $ $
+    if re.search(r'\\\(|\\\)', text):
+        issues.append(r"dùng \( \) cho công thức — phải đổi thành $...$")
+
+    # 4. Từ viết dính (thiếu dấu cách giữa các từ tiếng Việt)
+    # Pattern: chữ thường liền ngay chữ hoa không phải viết tắt
+    stuck = re.findall(
+        r'[a-zắằẳẵặăâấầẩẫậđèéêếềểễệìíòóôốồổỗộơớờởỡợùúưứừửữựỳý]{2,}'
+        r'[A-ZẮẰẲẴẶĂÂẤẦẨẪẬ]',
+        text_no_latex
+    )
+    if stuck:
+        issues.append(f"viết dính từ (ví dụ: {stuck[:2]}) — thêm dấu cách")
+
+    # 5. Output quá ngắn (bị truncate hoặc model lỗi)
+    if len(text.strip()) < 15:
+        issues.append("nội dung quá ngắn, có thể bị cắt — cần viết đầy đủ hơn")
+
+    return issues
+
+async def _llm_self_correct(
+    original: str,
+    issues: list[str],
+    model: str = "qwen2.5:3b",
+) -> str:
+    """
+    Gọi LLM để sửa output với prompt chỉ rõ từng lỗi cụ thể.
+    Không yêu cầu LLM giải thích — chỉ trả về văn bản đã sửa.
+    """
+    issue_lines = "\n".join(f"  • {i}" for i in issues)
+
+    fix_prompt = (
+        "Bạn là editor chuyên nghiệp. Sửa đoạn văn bên dưới theo đúng các lỗi được liệt kê.\n\n"
+        f"LỖI CẦN SỬA:\n{issue_lines}\n\n"
+        "QUY TẮC BẮT BUỘC:\n"
+        "  • Chỉ dùng Tiếng Việt chuẩn — tuyệt đối không dùng tiếng Anh, Hán, Cyrillic\n"
+        "  • Công thức toán dùng $...$ hoặc $$...$$ — không dùng \\( \\)\n"
+        "  • Viết đủ dấu cách giữa các từ\n"
+        "  • Giữ nguyên toàn bộ nội dung toán học, chỉ sửa ngôn ngữ và format\n"
+        "  • Trả về văn bản đã sửa, không giải thích, không thêm tiêu đề\n\n"
+        f"VĂN BẢN GỐC:\n{original}\n\n"
+        "VĂN BẢN ĐÃ SỬA:"
+    )
+
+    local_client = ollama.AsyncClient(host=OLLAMA_HOST)
+    response = await local_client.chat(
+        model=model,
+        messages=[{"role": "user", "content": fix_prompt}],
+        stream=False,
+        options={**BASE_OPTIONS, "temperature": 0.1, "num_predict": 1024},
+    )
+    result = response["message"]["content"].strip()
+    return result if len(result) > 10 else original  # safety: không trả về rỗng
+
+async def validate_and_self_correct(
+    text: str,
+    model: str = "qwen2.5:3b",
+    max_rounds: int = 2,
+    query: str = ""
+) -> str:
+    """
+    Pipeline:
+      Round 1: rule-based fix nhanh (không tốn LLM)
+      Round 2: nếu vẫn còn lỗi → LLM tự sửa với targeted prompt
+      Round 3+: dừng, trả về kết quả tốt nhất có được
+    """
+    for round_num in range(max_rounds):
+        issues = _detect_output_issues(text)
+        if not issues:
+            return text  # Sạch → trả về ngay
+
+        log.warning(
+            "[SelfCorrect] Round %d — %d issue(s): %s",
+            round_num + 1, len(issues), issues
+        )
+
+        # --- Rule-based fixes (instant, không tốn token) ---
+        # Fix delimiter sai
+        text = re.sub(r'\\\(', '$', text)
+        text = re.sub(r'\\\)', '$', text)
+        # Xóa ký tự Hán/Cyrillic ngoài LaTeX (hàm đã có sẵn)
+        text = clean_latex_chunk(text)
+
+        # Re-check sau rule fix
+        remaining = _detect_output_issues(text)
+        if not remaining:
+            log.info("[SelfCorrect] Fixed by rules in round %d", round_num + 1)
+            return text
+
+        # --- LLM fix với prompt chỉ rõ lỗi còn lại ---
+        try:
+            corrected = await _llm_self_correct(text, remaining, model=model)
+            text = corrected
+        except Exception as e:
+            log.error("[SelfCorrect] LLM fix error: %s", e)
+            break  # Dừng, giữ nguyên text tốt nhất hiện tại
+    
+    if query:
+        is_correct, correct_val = await _verify_math_answer(text, query)
+        if not is_correct and correct_val:
+            log.warning("[MathVerify] Wrong answer detected, correct = %s", correct_val)
+            fix_prompt = (
+                f"Câu trả lời sau có kết quả sai. Kết quả đúng là {correct_val}.\n"
+                f"Hãy sửa lại câu trả lời, chỉ thay đổi phần kết quả:\n\n{text}"
+            )
+            text = await _llm_self_correct(text, [f"kết quả sai, đúng phải là {correct_val}"], model=model)
+    
+    return text
+
+async def _llm_fix_output(
+    original_output: str,
+    issues: list[str],
+    model: str = "qwen2.5:3b",
+) -> str:
+    """Gọi LLM để sửa output với prompt chỉ rõ từng lỗi."""
+    issue_desc = "\n".join(f"- {i}" for i in issues)
+    fix_prompt = (
+        "Bạn là editor tiếng Việt chuyên nghiệp. Sửa đoạn văn sau theo đúng các yêu cầu:\n\n"
+        f"LỖI CẦN SỬA:\n{issue_desc}\n\n"
+        "QUY TẮC BẮT BUỘC:\n"
+        "- Chỉ dùng Tiếng Việt chuẩn, KHÔNG dùng tiếng Anh/Trung/Nga\n"
+        "- Công thức toán dùng $...$ hoặc $$...$$, KHÔNG dùng \\( \\)\n"
+        "- Viết đầy đủ dấu cách giữa các từ\n"
+        "- Giữ nguyên nội dung toán học, chỉ sửa ngôn ngữ và format\n\n"
+        f"ĐOẠN VĂN GỐC:\n{original_output}\n\n"
+        "ĐOẠN VĂN ĐÃ SỬA (chỉ trả về văn bản, không giải thích):"
+    )
+    local_client = ollama.AsyncClient(host=OLLAMA_HOST)
+    response = await local_client.chat(
+        model=model,
+        messages=[{"role": "user", "content": fix_prompt}],
+        stream=False,
+        options={**BASE_OPTIONS, "temperature": 0.1, "num_predict": 1024},
+    )
+    return response["message"]["content"].strip()
+
+async def validate_and_fix_output(
+    text: str,
+    model: str = "qwen2.5:3b",
+    max_attempts: int = 2,
+) -> str:
+    """
+    Pipeline: rule-based detect → LLM fix nếu có lỗi → re-check.
+    Trả về text đã sửa (hoặc original nếu không sửa được).
+    """
+    for attempt in range(max_attempts):
+        issues = _detect_output_issues(text)
+        if not issues:
+            return text  # Không có lỗi → trả về ngay
+
+        log.warning("[OutputFix] Attempt %d, issues: %s", attempt + 1, issues)
+
+        # Rule-based fixes nhanh trước (không tốn LLM call)
+        # Fix \( \) → $ $
+        text = re.sub(r'\\\(', '$', text)
+        text = re.sub(r'\\\)', '$', text)
+        # Fix Cyrillic/Hán ngoài LaTeX (tái dùng hàm đã có)
+        text = clean_latex_chunk(text)
+
+        # Re-check sau rule fix
+        remaining = _detect_output_issues(text)
+        if not remaining:
+            return text
+
+        # Vẫn còn lỗi → LLM fix với targeted prompt
+        try:
+            fixed = await _llm_fix_output(text, remaining, model=model)
+            if fixed and len(fixed) > 10:
+                text = fixed
+        except Exception as e:
+            log.error("[OutputFix] LLM fix error: %s", e)
+            break
+
+    return text
 
 def preprocess_image_for_ocr(image_bytes: bytes) -> np.ndarray:
     """
@@ -159,44 +360,134 @@ def get_embed_model() -> SentenceTransformer:
 
 # --- HÀM TRUY XUẤT VECTOR ---
 
-async def get_relevant_context(user_query: str, doc_id: Optional[int] = None, limit: int = 3) -> str:
+def normalize_text(text: str) -> str:
+    if not text:
+        return ""
+    # Chuyển về dạng NFC để đồng nhất dấu (tránh lỗi cùng một chữ nhưng 2 mã unicode khác nhau)
+    text = unicodedata.normalize('NFC', text.lower())
+    # Chuẩn hóa i/y và các cặp từ hay gây lỗi tìm kiếm trong toán học
+    replacements = {
+        "luỹ": "lũy",
+        "lí": "lý",
+        "vi-ét": "viét",
+        "viete": "viét",
+        "pi-ta-go": "pythagore",
+        "pitago": "pythagore"
+    }
+    for old, new in replacements.items():
+        text = text.replace(old, new)
+    return text
+
+def extract_main_keyword(query: str) -> str:
+    # 1. Chuẩn hóa query trước khi trích xuất
+    norm_query = normalize_text(query)
+    
+    # 2. Danh sách ưu tiên (Manual Mapping)
+    # Thêm các biến thể để bắt được cả khi query gõ sai
+    math_map = {
+        "viét": "viét", "viete": "viét",
+        "lũy thừa": "lũy thừa", "luỹ thừa": "lũy thừa",
+        "pythagore": "pythagore", "pitago": "pythagore",
+        "ucln": "ucln", "bcnn": "bcnn",
+        "hằng đẳng thức": "hằng đẳng thức",
+        "số mũ": "số mũ",
+        "hệ số góc": "hệ số góc",
+        "tỉ lệ thức": "tỉ lệ thức"
+    }
+    
+    for key, val in math_map.items():
+        if key in norm_query:
+            return val
+            
+    # 3. Loại bỏ stop words để tìm keyword tự động
+    stop_phrases = ["cho hỏi", "là gì", "tính", "cách", "làm sao", "định nghĩa", "thế nào", "phát biểu"]
+    clean_query = norm_query
+    for p in stop_phrases:
+        clean_query = clean_query.replace(p, "")
+    
+    words = re.findall(r'\w+', clean_query)
+    if not words: 
+        return ""
+        
+    # Lấy từ dài nhất (thường là danh từ riêng hoặc thuật ngữ chính)
+    return max(words, key=len)
+
+async def get_relevant_context(user_query: str, doc_id: Optional[int] = None, limit: int = 5) -> str:
     """
-    RAG: dùng cùng SentenceTransformer với process_pdf để embed query.
-    Tránh lỗi embedding mismatch khi dùng 2 model khác nhau.
+    RAG nâng cấp: Kết hợp Hybrid Search, chuẩn hóa Unicode và xử lý async chuẩn.
     """
     try:
-        # Chạy encode trong thread pool để không block event loop
         import asyncio
+        import numpy as np
+        
+        # 1. Chuẩn hóa query ngay từ đầu để khớp với dữ liệu đã xử lý
+        # Giả sử bạn đã copy hàm normalize_text và extract_main_keyword vào cùng file
+        norm_query = normalize_text(user_query)
+        keyword = extract_main_keyword(user_query)
+        fts_query = " | ".join(keyword.split()) if keyword else ""
+
+        # 2. Embedding trong thread pool
         loop = asyncio.get_event_loop()
         model = get_embed_model()
         query_embedding = await loop.run_in_executor(
             None,
-            lambda: model.encode(user_query, normalize_embeddings=True)
+            lambda: model.encode(norm_query, normalize_embeddings=True)
         )
         query_embedding = np.array(query_embedding, dtype=np.float32)
 
+        # 3. Kết nối DB và thực hiện Hybrid Search
         with psycopg.connect(VECTOR_DB_URL) as conn:
             register_vector(conn)
             with conn.cursor() as cur:
-                sql = "SELECT content FROM document_chunks WHERE 1=1"
-                params = []
+                # Base SQL với Hybrid Score
+                # Chúng ta dùng COALESCE để đảm bảo nếu không khớp FTS thì điểm vẫn dựa trên Vector
+                sql = """
+                    SELECT content, 
+                        (1 - (embedding <=> %s::vector)) * 0.8 + 
+                        COALESCE(ts_rank_cd(to_tsvector('simple', content), to_tsquery('simple', %s)), 0) * 0.2 AS hybrid_score
+                    FROM document_chunks 
+                    WHERE 1=1
+                """
+                params = [query_embedding, fts_query]
+
                 if doc_id:
                     sql += " AND document_id = %s"
                     params.append(doc_id)
-                sql += " ORDER BY embedding <=> %s::vector LIMIT %s"
-                params.extend([query_embedding, limit])
+                
+                # Thêm điều kiện OR ILIKE để "vớt" những từ khóa cực kỳ chính xác
+                if keyword:
+                    sql += " AND ((embedding <=> %s::vector < 0.85) OR (content ILIKE %s))"
+                    params.extend([query_embedding, f"%{keyword}%"])
+                else:
+                    sql += " AND (embedding <=> %s::vector < 0.85)"
+                    params.append(query_embedding)
+
+                sql += " ORDER BY hybrid_score DESC LIMIT %s"
+                params.append(limit)
+
                 cur.execute(sql, params)
                 rows = cur.fetchall()
+                
                 if not rows:
                     return ""
-                return "\n".join([row[0] for row in rows])
+                
+                # Trả về text gộp từ các chunk có điểm cao nhất
+                return "\n\n".join([row[0] for row in rows])
+
     except Exception as e:
         print(f"!!! RAG Search Error: {e}")
         return ""
 
 # --- HÀM GỌI LLM CƠ BẢN ---
 
-async def call_llm_base(messages: List[Dict[str, str]], model: str = "qwen2.5:3b", is_json: bool = False) -> Any:
+async def call_llm_base(
+    messages: List[Dict[str, str]],
+    model: str = "qwen2.5:3b",
+    is_json: bool = False,
+    provider: str = "local",
+    verify: bool = False,
+    query: str = ""
+) -> Any:
     local_client = ollama.AsyncClient(host=OLLAMA_HOST)
     options = merge_options({
         "temperature": 0.1 if is_json else 0.7,
@@ -204,21 +495,44 @@ async def call_llm_base(messages: List[Dict[str, str]], model: str = "qwen2.5:3b
         "num_predict": 1024,
     })
 
-    try:
+    if provider in ["gemini", "openai"]:
+        # Định nghĩa Ollama làm last-resort ngay tại đây để
+        # closure capture đúng model/options của lần gọi hiện tại.
+        async def _ollama_fallback(msgs: list, js: bool) -> Any:
+            resp = await local_client.chat(
+                model=model,
+                messages=msgs,
+                format="json" if js else None,
+                options=options,
+            )
+            return resp["message"]["content"]
+
+        content = await call_ai_agent(
+            messages,
+            is_json=is_json,
+            get_context_fn=get_relevant_context,  # Tool Use cho Agent
+            ollama_fn=_ollama_fallback,            # Last resort khi cloud hết quota
+        )
+    else:
+        # Provider local — Ollama trực tiếp, không qua Agent
         response = await local_client.chat(
             model=model,
             messages=messages,
             format="json" if is_json else None,
-            options=options
+            options=options,
         )
-        content = response['message']['content']
-        if is_json:
-            clean_content = content.replace("```json", "").replace("```", "").strip()
-            return json.loads(clean_content)
-        return content
-    except Exception as e:
-        print(f"!!! LLM Base Error: {e}")
-        return None if is_json else f"Lỗi hệ thống AI: {str(e)}"
+        content = response["message"]["content"]
+
+    # Tự kiểm chứng output nếu yêu cầu
+    if verify and content and isinstance(content, str):
+        content = await validate_and_fix_output(content, model=model)
+
+    if is_json and isinstance(content, str):
+        try:
+            return json.loads(content.replace("```json", "").replace("```", "").strip())
+        except Exception:
+            return None
+    return content
 
 
 # --- CÁC HÀM NGHIỆP VỤ EDU-AI ---
@@ -241,7 +555,8 @@ async def call_ai_service_to_analyze(context_text: str, trigger_type: str, topic
         {"role": "user", "content": f"TRIGGER: {trigger_type}\nCONTEXT: {context_text}"}
     ]
 
-    result = await call_llm_base(messages, is_json=True)
+    # Mặc định gọi qua provider="local"
+    result = await call_llm_base(messages, is_json=True, verify=True, query=context_text)
 
     if result:
         tid = result.get("topic_id") or result.get("topicID")
@@ -281,60 +596,86 @@ def _clean_chunk(text: str) -> str:
 async def call_ai_stream_to_generate(
     topic_context: Dict[str, Any],
     difficulty: str = "medium",
-    detail_level: int = 3
+    detail_level: int = 3,
+    provider: str = "gemini",  # Tuỳ chọn API cho stream: "gemini", "openai", "local"
+    user_content: str = ""  # Thêm user_content để detect topic
 ):
-    """
-    Sinh câu hỏi có cấu trúc khớp SolverResult của MathEngine:
-    {
-      "topic": str,          # khớp MathEngine.TOPIC_MAP key
-      "question": str,       # đề bài hiển thị cho học sinh
-      "params": dict,        # params để gọi MathEngine.solve(topic, **params)
-      "solution": str,       # lời giải tổng quát
-      "steps": [             # list[{title, content, latex}]
-        {"title": str, "content": str, "latex": str}
-      ]
-    }
-    """
-    search_query = f"Bài tập {topic_context.get('name')} lớp {topic_context.get('grade')}"
+    # Nếu có user_content, dùng nó để RAG detect topic thay vì topic_context
+    if user_content:
+        search_query = user_content
+    else:
+        search_query = f"Bài tập {topic_context.get('name')} lớp {topic_context.get('grade')}"
     rag_context = await get_relevant_context(search_query)
 
-    # Map topic_context sang MathEngine topic key
-    TOPIC_KEY_MAP = {
-        # Lớp 6
-        "lũy thừa": "power", "ước bội": "divisibility", "ucln bcnn": "gcd_lcm",
-        "phân số": "fraction", "phần trăm": "percentage", "hình học phẳng": "geometry_2d",
-        # Lớp 7
-        "căn bậc hai": "square_root", "tỉ lệ thức": "proportion",
-        "đa thức": "polynomial_ops", "tam giác": "triangle_check",
-        # Lớp 8
-        "hằng đẳng thức": "identity", "phân thức": "rational_expr",
-        "phương trình bậc nhất": "linear_eq", "hàm số bậc nhất": "linear_fn",
-        "pythagore": "pythagorean",
-        # Lớp 9
-        "hệ phương trình": "system_linear", "bất phương trình": "linear_ineq",
-        "phương trình bậc hai": "quadratic_eq", "viét": "viet",
-        "lượng giác": "trig", "đường tròn": "circle", "hình không gian": "solid",
-    }
+    # Kiểm chứng và viết lại RAG context cho hợp lý
+    if rag_context.strip():
+        summarize_prompt = (
+            "Bạn là chuyên gia toán học THCS Việt Nam. Tóm tắt và viết lại nội dung sau cho ngắn gọn, chính xác, loại bỏ hoàn toàn thông tin sai, không liên quan, hoặc hallucination. "
+            "Chỉ giữ lại kiến thức toán học chuẩn THCS Việt Nam, định nghĩa đúng, ví dụ thực tế. "
+            "Loại bỏ: lịch sử, văn hóa, ví dụ không thực tế, phép tính sai, thông tin không liên quan đến toán. "
+            "Ngôn ngữ: Tiếng Việt.\n\n"
+            f"Nội dung gốc:\n{rag_context}\n\n"
+            "Tóm tắt hợp lý:"
+        )
+        rag_context = await call_llm_base([{"role": "user", "content": summarize_prompt}], is_json=False, verify=True)
+        rag_context = rag_context.strip() if rag_context else ""
 
-    topic_name_lower = topic_context.get("name", "").lower()
-    engine_topic = next(
-        (v for k, v in TOPIC_KEY_MAP.items() if k in topic_name_lower),
-        "evaluate"  # fallback an toàn
-    )
+    # Detect topic từ RAG context thay vì map cứng
+    async def extract_topic_from_user_input(user_query: str) -> Optional[str]:
+        """Thử trích topic trực tiếp từ user input trước"""
+        from math_engine import MathEngine
+        available_topics = MathEngine.list_topics()
+        
+        # Chuẩn hóa query
+        query_lower = user_query.lower()
+        
+        # Check xem query có chứa tên topic nào không (direct substring match)
+        for topic in available_topics:
+            if topic.lower() in query_lower or topic.replace("_", " ").lower() in query_lower:
+                return topic
+        
+        return None
+
+    async def classify_topic_from_rag(context: str, user_input: str) -> str:
+        from math_engine import MathEngine
+        available_topics = MathEngine.list_topics()
+        
+        # Cố gắng extract trực tiếp từ user input trước
+        direct_topic = await extract_topic_from_user_input(user_input)
+        if direct_topic:
+            return direct_topic
+        
+        # Fallback: sử dụng RAG + LLM
+        if not context:
+            return "evaluate"
+        
+        prompt = (
+            f"Dựa vào context sau, suggest topic key phù hợp nhất từ list: {', '.join(available_topics)}\n"
+            f"Context: {context[:1000]}\n"
+            "Trả về chỉ key, không giải thích."
+        )
+        result = await call_llm_base([{"role": "user", "content": prompt}], is_json=False, verify=True)
+        result = result.strip()
+        if result in available_topics:
+            return result
+        return "evaluate"
+
+    engine_topic = await classify_topic_from_rag(rag_context, user_content)
 
     diff_desc = {"easy": "cơ bản", "medium": "trung bình", "hard": "nâng cao"}.get(difficulty, "trung bình")
 
     system_prompt = (
-        "Bạn là giáo viên toán THCS. Tạo 1 bài tập và trả về JSON hợp lệ theo schema sau:\n\n"
+        "Bạn là giáo viên toán THCS Việt Nam. Tạo 1 bài tập toán học chuẩn THCS và trả về JSON hợp lệ theo schema sau:\n\n"
         '{\n'
         '  "topic": "<math_engine_topic_key>",\n'
         '  "question": "<đề bài dạng markdown, công thức dùng $...$ hoặc $$...$$>",\n'
         '  "params": {<tham số cụ thể để tính, ví dụ a:2, b:-5, c:3>},\n'
         '  "solution": "<lời giải tổng quát một dòng>",\n'
         '  "steps": [\n'
-        '    {"title": "<tên bước ngắn>", "content": "<nội dung bước>", "latex": "<LaTeX tương ứng hoặc rỗng>"}\n'
+        '    {"title": "<tên bước ngắn>", "content": "<nội dung bước>", "latex": "<LaTeX hoặc rỗng tương ứng>"}\n'
         '  ]\n'
         '}\n\n'
+        '- Công thức LaTeX PHẢI dùng $...$ hoặc $$...$$, TUYỆT ĐỐI KHÔNG dùng \\( \\) hay \\[ \\]\n'
         f'TOPIC KEY BẮT BUỘC: "{engine_topic}"\n'
         f'PARAMS SCHEMA cho topic này:\n{_get_params_schema(engine_topic)}\n\n'
         f'TÀI LIỆU THAM KHẢO:\n{rag_context}\n\n'
@@ -342,7 +683,9 @@ async def call_ai_stream_to_generate(
         "- Chỉ dùng Tiếng Việt\n"
         "- params phải là số cụ thể, KHÔNG dùng biến\n"
         '- "latex" trong steps dùng cú pháp LaTeX thuần, không bọc $\n'
-        "- Trả về JSON thuần, không markdown, không backtick"
+        "- Quan trọng: Trả về CHỈ JSON hợp lệ, không có text khác, không markdown, không backtick\n"
+        "- KHÔNG hallucinate: Chỉ tạo bài tập toán học thực tế THCS, không dùng ví dụ trò chơi, lịch sử, văn hóa, hoặc phép tính sai\n"
+        "- Bài tập phải liên quan trực tiếp đến chủ đề được chỉ định"
     )
 
     user_prompt = (
@@ -350,49 +693,116 @@ async def call_ai_stream_to_generate(
         f"lớp {topic_context.get('grade')}, mức {diff_desc}."
     )
 
-    local_client = ollama.AsyncClient(host=OLLAMA_HOST)
-    buffer = ""
-    FLUSH_SIZE = 80
+    # --- HÀM GENERATOR QUẢN LÝ LUỒNG TỪ API ---
+    async def stream_generator():
+        if provider == "gemini":
+            from google import genai as google_genai
+            from google.genai import types
 
-    stream = await local_client.chat(
-        model="qwen2.5:3b",
-        messages=[
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
-        options=merge_options({
-            "temperature": 0.2,      # thấp hơn để JSON ổn định
-            "top_p": 0.85,
-            "num_predict": 1024,
-            "stop": ["```", "\\documentclass"],
-        }),
-        stream=True,
-    )
+            client = google_genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
+            gemini_prompt = f"{system_prompt}\n\nNhiệm vụ: {user_prompt}"
 
-    async for part in stream:
-        if not part or 'message' not in part:
-            continue
-        chunk = part['message']['content']
-        buffer += chunk
+            try:
+                async for chunk in await client.aio.models.generate_content_stream(
+                    model="gemini-2.0-flash",
+                    contents=gemini_prompt,
+                    config=types.GenerateContentConfig(
+                        temperature=0.2,
+                        response_mime_type="text/plain",
+                    ),
+                ):
+                    if chunk.text:
+                        yield chunk.text
 
-        while '\n' in buffer:
-            line, buffer = buffer.split('\n', 1)
-            cleaned = _clean_chunk(line)
-            if cleaned:
-                yield cleaned + '\n'
+            except Exception as e:
+                if "429" in str(e) or "RESOURCE_EXHAUSTED" in str(e):
+                    raise  # bubble up để task fallback Ollama
+                raise
+
+        elif provider == "openai":
+            # Xử lý gọi OpenAI API
+            from openai import AsyncOpenAI
+            client = AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+            response = await client.chat.completions.create(
+                model="gpt-4o-mini",
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                temperature=0.2,
+                top_p=0.85,
+                stream=True
+            )
+            async for chunk in response:
+                content = chunk.choices[0].delta.content
+                if content:
+                    yield content
+
+        else:
+            # Fallback về local Ollama (Giữ nguyên logic cũ của bạn)
+            local_client = ollama.AsyncClient(host=OLLAMA_HOST)
+            stream = await local_client.chat(
+                model="qwen2.5:3b",
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                options=merge_options({
+                    "temperature": 0.2,
+                    "top_p": 0.85,
+                    "num_predict": 1024,
+                    "stop": ["```", "\\documentclass"],
+                }),
+                stream=True,
+            )
+            async for part in stream:
+                if part and 'message' in part and part['message']['content']:
+                    yield part['message']['content']
+
+    full_response = ""
+    async for chunk in stream_generator():
+        full_response += chunk
+
+    if full_response.strip():
+        # Tự kiểm chứng output trước khi gửi
+        try:
+            exercise_data = json.loads(full_response.strip())
+            if await verify_exercise_output(exercise_data):
+                yield full_response
             else:
-                yield '\n'
+                # Nếu không pass verify, regenerate hoặc yield error
+                yield json.dumps({"error": "Bài tập không chính xác, vui lòng thử lại."})
+        except json.JSONDecodeError:
+            yield json.dumps({"error": "Output không phải JSON hợp lệ."})
 
-        if len(buffer) >= FLUSH_SIZE:
-            last_space = buffer.rfind(' ')
-            if last_space > 0 and not re.search(r'\\[a-zA-Z{]*$', buffer[:last_space]):
-                yield _clean_chunk(buffer[:last_space]) + ' '
-                buffer = buffer[last_space + 1:]
 
-    if buffer.strip():
-        yield _clean_chunk(buffer) + '\n'
-    elif buffer:
-        yield '\n'
+async def verify_exercise_output(exercise_data: dict) -> bool:
+    """Kiểm chứng bài tập có chính xác không bằng cách so sánh với MathEngine."""
+    from math_engine import MathEngine
+    
+    topic = exercise_data.get("topic")
+    params = exercise_data.get("params", {})
+    solution = exercise_data.get("solution", "").strip().lower()
+    
+    if not topic or not params:
+        return False
+    
+    # Gọi MathEngine để solve
+    solver_result = MathEngine.solve(topic, **params)
+    if not solver_result.success:
+        return False
+    
+    # So sánh result với solution (đơn giản: kiểm tra xem result có trong solution không)
+    result_str = str(solver_result.result).lower()
+    if result_str in solution or solution in result_str:
+        return True
+    
+    # Cho phép một số topic không cần so sánh chính xác (như geometry)
+    flexible_topics = ["geometry_2d", "triangle_check", "pythagorean", "circle", "solid"]
+    if topic in flexible_topics:
+        return True
+    
+    return False
 
 
 def _get_params_schema(topic: str) -> str:
@@ -454,7 +864,8 @@ async def call_ai_to_judge_performance(user_content: str, ai_response: str) -> i
         }
     ]
 
-    result = await call_llm_base(messages)
+    # Mặc định gọi qua provider="local"
+    result = await call_llm_base(messages, verify=True, query=user_content + " " + ai_response)
     try:
         score_match = re.search(r'\b(\d{1,3})\b', str(result))
         score = int(score_match.group(1)) if score_match else 50
@@ -462,6 +873,38 @@ async def call_ai_to_judge_performance(user_content: str, ai_response: str) -> i
     except:
         return 50  # Điểm trung bình nếu parsing lỗi
 
+async def _verify_math_answer(text: str, query: str) -> tuple[bool, str]:
+    """
+    Dùng MathEngine để kiểm tra kết quả số trong câu trả lời.
+    Trả về (is_correct, correct_value_or_empty).
+    """
+    from neural_symbolic import NeuralSymbolicSolver
+    solver = NeuralSymbolicSolver()
+    
+    # Parse intent để biết topic và params
+    intent = await solver._parse_intent(query)
+    if not intent or not intent.get("sympy_topic"):
+        return True, ""  # Không verify được → cho qua
+    
+    topic = intent["sympy_topic"]
+    params = intent.get("sympy_params", {})
+    
+    from math_engine import MathEngine
+    result = MathEngine.solve(topic, **params)
+    if not result.success:
+        return True, ""
+    
+    # Tìm số trong câu trả lời của LLM
+    import re
+    numbers_in_answer = re.findall(r'\b\d+(?:[.,]\d+)?\b', text)
+    correct_str = str(result.result)
+    
+    # Kiểm tra kết quả đúng có xuất hiện trong câu trả lời không
+    if any(n == correct_str or n.replace(',', '.') == correct_str 
+           for n in numbers_in_answer):
+        return True, ""
+    
+    return False, correct_str
 
 async def call_ai_to_solve_with_vision(image_content: bytes, model: str = "qwen2.5:3b") -> Dict[str, Any]:
     """
@@ -500,7 +943,8 @@ async def call_ai_to_solve_with_vision(image_content: bytes, model: str = "qwen2
         {"role": "user", "content": f"TEXT TỪ ẢNH:\n{detected_text}"}
     ]
 
-    result = await call_llm_base(messages, model=model, is_json=True)
+    # Mặc định gọi qua provider="local"
+    result = await call_llm_base(messages, model=model, is_json=True, verify=True, query="giải toán từ hình ảnh")
 
     if not result:
         # Fallback: trả về ít nhất text OCR đã đọc được

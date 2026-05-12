@@ -31,6 +31,7 @@ import time
 import textwrap
 from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
+import unicodedata
 
 import numpy as np
 import psycopg
@@ -79,7 +80,7 @@ EVAL_QUERIES = [
     ("Phân số tối giản là gì",
      ["phân số", "tối giản", "ước chung"]),
     ("Lũy thừa với số mũ tự nhiên",
-     ["luỹ thừa", "số mũ"]),              # đổi "lũy thừa" → "luỹ thừa"
+     ["luỹ thừa", "số mũ"]),
     ("Quy tắc thứ tự thực hiện phép tính",
      ["thứ tự", "phép tính", "ngoặc"]),
     # Lớp 7
@@ -209,35 +210,113 @@ def db_connect():
         register_vector(conn)
     return conn
 
+import re
+
+def normalize_text(text: str) -> str:
+    if not text:
+        return ""
+    # Chuyển về dạng NFC để đồng nhất dấu (tránh lỗi cùng một chữ nhưng 2 mã unicode khác nhau)
+    text = unicodedata.normalize('NFC', text.lower())
+    # Chuẩn hóa i/y và các cặp từ hay gây lỗi tìm kiếm trong toán học
+    replacements = {
+        "luỹ": "lũy",
+        "lí": "lý",
+        "vi-ét": "viét",
+        "viete": "viét",
+        "pi-ta-go": "pythagore",
+        "pitago": "pythagore"
+    }
+    for old, new in replacements.items():
+        text = text.replace(old, new)
+    return text
+
+def extract_main_keyword(query: str) -> str:
+    # 1. Chuẩn hóa query trước khi trích xuất
+    norm_query = normalize_text(query)
+    
+    # 2. Danh sách ưu tiên (Manual Mapping)
+    # Thêm các biến thể để bắt được cả khi query gõ sai
+    math_map = {
+        "viét": "viét", "viete": "viét",
+        "lũy thừa": "lũy thừa", "luỹ thừa": "lũy thừa",
+        "pythagore": "pythagore", "pitago": "pythagore",
+        "ucln": "ucln", "bcnn": "bcnn",
+        "hằng đẳng thức": "hằng đẳng thức",
+        "số mũ": "số mũ",
+        "hệ số góc": "hệ số góc",
+        "tỉ lệ thức": "tỉ lệ thức"
+    }
+    
+    for key, val in math_map.items():
+        if key in norm_query:
+            return val
+            
+    # 3. Loại bỏ stop words để tìm keyword tự động
+    stop_phrases = ["cho hỏi", "là gì", "tính", "cách", "làm sao", "định nghĩa", "thế nào", "phát biểu"]
+    clean_query = norm_query
+    for p in stop_phrases:
+        clean_query = clean_query.replace(p, "")
+    
+    words = re.findall(r'\w+', clean_query)
+    if not words: 
+        return ""
+        
+    # Lấy từ dài nhất (thường là danh từ riêng hoặc thuật ngữ chính)
+    return max(words, key=len)
 
 def retrieve(query: str, limit: int = 5) -> RetrievalResult:
-    """Thực hiện vector search, trả về RetrievalResult."""
     t0 = time.perf_counter()
     try:
-        q_vec = embed(query)
+        # Nhất quán hóa query trước khi embedding và search
+        norm_query = normalize_text(query)
+        q_vec = embed(norm_query)
+        
+        keyword = extract_main_keyword(query)
+        
+        # Xử lý fts_query an toàn
+        # Sử dụng '|' (OR) thay vì '&' (AND) để tăng khả năng hit trong trường hợp query dài
+        fts_query = " | ".join(keyword.split()) if keyword else ""
+
         with db_connect() as conn:
             with conn.cursor() as cur:
+                # CẢI TIẾN SQL: 
+                # 1. Sử dụng COALESCE để nếu không có rank FTS thì vẫn giữ nguyên điểm Vector
+                # 2. Dùng to_tsquery('simple', ...) để khớp chính xác từ đã chuẩn hóa
+                # 3. Mở rộng ILIKE để bắt được cả trường hợp keyword nằm trong nội dung
                 cur.execute(
                     """
-                    SELECT content, 1 - (embedding <=> %s::vector) AS similarity
+                    SELECT content, 
+                        (1 - (embedding <=> %s::vector)) * 0.8 + 
+                        COALESCE(ts_rank_cd(to_tsvector('simple', content), to_tsquery('simple', %s)), 0) * 0.2 AS hybrid_score,
+                        (1 - (embedding <=> %s::vector)) as vector_sim
                     FROM document_chunks
-                    ORDER BY embedding <=> %s::vector
-                    LIMIT %s
+                    WHERE 
+                        (embedding <=> %s::vector < 0.85) 
+                        OR (content ILIKE %s)
+                    ORDER BY hybrid_score DESC
+                    LIMIT %s;
                     """,
-                    (q_vec, q_vec, limit),
+                    (q_vec, fts_query, q_vec, q_vec, f"%{keyword}%", limit),
                 )
                 rows = cur.fetchall()
 
         latency = (time.perf_counter() - t0) * 1000
+        
+        if not rows:
+            return RetrievalResult(query=query, chunks=[], similarities=[], latency_ms=latency)
+
         chunks = [r[0] for r in rows]
-        sims   = [float(r[1]) for r in rows]
+        # Trả về hybrid_score để đánh giá ranking
+        sims = [float(r[1]) for r in rows] 
+        
         return RetrievalResult(query=query, chunks=chunks,
                                similarities=sims, latency_ms=latency)
+                               
     except Exception as exc:
         latency = (time.perf_counter() - t0) * 1000
+        print(f"Error during retrieval: {exc}")
         return RetrievalResult(query=query, chunks=[], similarities=[],
                                latency_ms=latency, error=str(exc))
-
 
 def db_stats() -> dict:
     """Thống kê tổng quan bảng document_chunks."""

@@ -119,7 +119,7 @@ const ChatBubble: React.FC<ChatBubbleProps> = ({ msg, onFeedback, onImageClick, 
                                     <span>{msg.sender === 'bot' ? 'EduAI đang xử lý...' : 'Đang gửi...'}</span>
                                 </div>
                             ) : (
-                                <MarkdownRenderer content={displayContent || ''} />
+                                <MarkdownRenderer key={msg.isStreaming ? 'streaming' : 'final'} content={displayContent || ''} />
                             )}
                         </div>
 

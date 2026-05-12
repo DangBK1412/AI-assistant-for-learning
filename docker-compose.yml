@@ -122,6 +122,9 @@ services:
     environment:
       - GO_API_URL=${GO_API_URL}
       - OLLAMA_HOST=http://ollama:11434
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - AI_PROVIDER=${AI_PROVIDER}
       - HF_HOME=/app/AI_Models
       - SENTENCE_TRANSFORMERS_HOME=/app/AI_Models
       - PYTHONPATH=/app
