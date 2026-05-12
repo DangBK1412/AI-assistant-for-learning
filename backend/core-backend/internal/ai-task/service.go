@@ -133,6 +133,8 @@ PHONG CÁCH GIẢNG DẠY:
 - Mức độ chi tiết: %s
 - Phương pháp tương tác: %s
 - Độ khó: %s
+- Luôn tuân thủ cấu hình AI hiện tại và trả lời đúng trọng tâm.
+- Tránh trả lời quá dài nếu không cần thiết.
 %s`,
 		detailInstruction,
 		interactionInstruction,

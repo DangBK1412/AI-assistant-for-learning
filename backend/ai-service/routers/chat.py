@@ -237,14 +237,20 @@ async def chat_completions(req: ChatRequest):
         return StreamingResponse(_throttle(), media_type="text/event-stream")
 
     user_query = _get_last_user_query(user_messages)
+    from services.ai_logic import _is_context_relevant
     search_query = extract_main_keyword(user_query) or user_query
-    rag_context = await get_relevant_context(search_query, limit=3)
+    rag_context  = await get_relevant_context(search_query, limit=3)
 
-    final_system = (
-        f"{base_system}\n\nNGỮ CẢNH THAM KHẢO TỪ TÀI LIỆU CHUẨN:\n{rag_context}\n"
-        "Lưu ý: Ưu tiên sử dụng kiến thức trong ngữ cảnh trên để giải đáp."
-        if rag_context else base_system
-    )
+    if rag_context and _is_context_relevant(rag_context, user_query):
+        # Cắt context nếu quá dài (tránh làm loãng system prompt)
+        trimmed = rag_context[:1200]
+        final_system = (
+            f"{base_system}\\n\\n"
+            f"KIẾN THỨC LIÊN QUAN:\\n{trimmed}\\n"
+            "Dùng kiến thức trên nếu phù hợp. KHÔNG bịa thêm thông tin."
+        )
+    else:
+        final_system = base_system
 
     ollama_messages = _build_ollama_messages(final_system, user_messages)
 

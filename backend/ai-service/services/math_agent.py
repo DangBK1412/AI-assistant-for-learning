@@ -1,7 +1,9 @@
+from asyncio import log
 from typing import Dict, List, Any, Optional, AsyncGenerator
 import json
 import re
 from services.ai_logic import (
+    _is_context_relevant,
     call_llm_base,
     get_relevant_context,
     clean_latex_chunk,
@@ -10,6 +12,32 @@ from services.ai_logic import (
     validate_and_self_correct
 )
 from math_engine import MathEngine
+
+
+def _is_too_similar_to_context(response: str, context: str, threshold: float = 0.7) -> bool:
+    """
+    Check if response is too similar to context (indicating copy-paste).
+    Uses simple Jaccard similarity on words.
+    """
+    if not context or not response:
+        return False
+    
+    # Normalize: lowercase, remove punctuation, split into words
+    def normalize(text):
+        text = re.sub(r'[^\w\s]', '', text.lower())
+        return set(text.split())
+    
+    resp_words = normalize(response)
+    context_words = normalize(context)
+    
+    if not resp_words or not context_words:
+        return False
+    
+    intersection = resp_words & context_words
+    union = resp_words | context_words
+    
+    similarity = len(intersection) / len(union) if union else 0
+    return similarity > threshold
 
 
 class Guardrails:
@@ -231,8 +259,11 @@ class Tools:
             "Nếu là bài toán cụ thể, đưa ra lời giải và kết luận rõ ràng."
         )
         user_prompt = f"Giải toán sau và cho kết quả rõ ràng:\n{problem}"
-        if rag_context:
-            user_prompt += f"\n\nTài liệu tham khảo:\n{rag_context}"
+        from services.ai_logic import _is_context_relevant
+        if rag_context and _is_context_relevant(rag_context, user_prompt):
+          system += f"\\n\\nTài liệu tham khảo (liên quan):\\n{rag_context}"
+        else:
+          log.info("[MathAgent] Context không liên quan → bỏ qua RAG inject")
 
         response = await call_llm_base([
             {"role": "system", "content": system_prompt},
@@ -307,7 +338,11 @@ class MathAgent:
                 "Bạn là giáo viên toán THCS chấm bài. "
                 "Xem đáp án học sinh trong lịch sử hội thoại, nhận xét đúng/sai, "
                 "giải thích ngắn gọn bằng Tiếng Việt. "
-                "KHÔNG ra thêm bài tập. KHÔNG hỏi thêm. Công thức dùng $...$."
+                "KHÔNG ra thêm bài tập. KHÔNG hỏi thêm. Công thức dùng $...$.\n\n"
+                "HƯỚNG DẪN:\n"
+                "- Dùng tài liệu tham khảo để chấm chính xác\n"
+                "- KHÔNG copy nguyên văn\n"
+                "- Nhận xét ngắn gọn, chỉ ra lỗi nếu có"
             )
             if rag_context:
                 system += f"\n\nTài liệu tham khảo:\n{rag_context}"
@@ -333,8 +368,11 @@ class MathAgent:
 
             system = (
                 "Bạn là trợ lý toán THCS Việt Nam. "
-                "Trả lời bằng Tiếng Việt chuẩn, KHÔNG bịa từ. "
-                "Công thức dùng $...$."
+                "Trả lời bằng Tiếng Việt chuẩn, KHÔNG bịa từ. Công thức dùng $...$.\n\n"
+                "HƯỚNG DẪN:\n"
+                "- Nếu có tài liệu tham khảo, hãy dùng để trả lời chính xác\n"
+                "- KHÔNG copy nguyên văn từ tài liệu\n"
+                "- Tóm tắt và giải thích đơn giản cho học sinh THCS"
             )
             if rag_context:
                 system += f"\n\nTài liệu tham khảo:\n{rag_context}"
@@ -371,16 +409,26 @@ class MathAgent:
 
             msgs = _build_messages(
                 "Bạn là trợ lý toán THCS Việt Nam. "
-                "Trả lời bằng Tiếng Việt chuẩn, KHÔNG bịa từ. Công thức dùng $...$."
+                "Trả lời bằng Tiếng Việt chuẩn, KHÔNG bịa từ. Công thức dùng $...$.\n\n"
+                "HƯỚNG DẪN QUAN TRỌNG:\n"
+                "- Dùng thông tin từ tài liệu tham khảo để trả lời chính xác\n"
+                "- KHÔNG copy nguyên văn từ tài liệu\n"
+                "- Tóm tắt và giải thích bằng lời của mình\n"
+                "- Đảm bảo format LaTeX đúng: dùng $...$ cho công thức\n"
+                "- Nếu tài liệu có ví dụ, hãy trình bày lại một cách rõ ràng"
             )
             msgs.append({
                 "role": "user",
-                "content": f"{user_input}\n\nTài liệu tham khảo:\n{context[:1500]}"
+                "content": f"Câu hỏi: {user_input}\n\nTài liệu tham khảo:\n{context[:1500]}\n\n"
+                          "Hãy trả lời dựa trên tài liệu trên, nhưng viết bằng lời của bạn, không copy nguyên."
             })
 
             response = await call_llm_base(msgs)
             if response:
-                response = await validate_and_self_correct(str(response))
+                response = await validate_and_self_correct(str(response), query=user_input + " " + context[:500])
+                # Additional check: if response is too similar to context, reject
+                if _is_too_similar_to_context(str(response), context):
+                    response = "Xin lỗi, tôi không thể trả lời chính xác câu hỏi này. Bạn có thể hỏi lại với cách khác không?"
             return {"response": response, "action_taken": "rag_search"}
         
         elif analysis["action"] == "use_tool_generate_question":

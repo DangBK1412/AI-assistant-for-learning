@@ -412,121 +412,145 @@ def extract_main_keyword(query: str) -> str:
     # Lấy từ dài nhất (thường là danh từ riêng hoặc thuật ngữ chính)
     return max(words, key=len)
 
-async def get_relevant_context(user_query: str, doc_id: Optional[int] = None, limit: int = 5) -> str:
+async def get_relevant_context(
+    user_query: str,
+    doc_id: Optional[int] = None,
+    limit: int = 5,
+    # THÊM: ngưỡng relevance — chunk có score thấp hơn này bị loại
+    # 0.55 nghĩa là: cosine similarity phải đạt ít nhất 55% mới dùng
+    min_score: float = 0.55,
+) -> str:
     """
-    RAG nâng cấp: Kết hợp Hybrid Search, chuẩn hóa Unicode và xử lý async chuẩn.
+    RAG nâng cấp: Hybrid Search + Relevance Filtering.
+ 
+    Thay đổi so với version cũ:
+    - Thêm min_score threshold: loại chunk không đủ liên quan
+    - Log rõ hybrid_score từng chunk để debug
+    - Trả về "" nếu không có chunk nào đạt ngưỡng
+      (thay vì trả về chunk tệ nhất như cũ)
     """
     try:
         import asyncio
         import numpy as np
-        
-        # 1. Chuẩn hóa query ngay từ đầu để khớp với dữ liệu đã xử lý
-        # Giả sử bạn đã copy hàm normalize_text và extract_main_keyword vào cùng file
-        norm_query = normalize_text(user_query)
-        keyword = extract_main_keyword(user_query)
-        fts_query = " | ".join(keyword.split()) if keyword else ""
-
-        # 2. Embedding trong thread pool
-        loop = asyncio.get_event_loop()
+        import psycopg
+        from pgvector.psycopg import register_vector
+ 
+        norm_query  = normalize_text(user_query)
+        keyword     = extract_main_keyword(user_query)
+        fts_query   = " | ".join(keyword.split()) if keyword else ""
+ 
+        loop  = asyncio.get_event_loop()
         model = get_embed_model()
         query_embedding = await loop.run_in_executor(
             None,
-            lambda: model.encode(norm_query, normalize_embeddings=True)
+            lambda: model.encode(norm_query, normalize_embeddings=True),
         )
         query_embedding = np.array(query_embedding, dtype=np.float32)
-
-        # 3. Kết nối DB và thực hiện Hybrid Search
+ 
         with psycopg.connect(VECTOR_DB_URL) as conn:
             register_vector(conn)
             with conn.cursor() as cur:
-                # Base SQL với Hybrid Score
-                # Chúng ta dùng COALESCE để đảm bảo nếu không khớp FTS thì điểm vẫn dựa trên Vector
                 sql = """
-                    SELECT content, 
-                        (1 - (embedding <=> %s::vector)) * 0.8 + 
-                        COALESCE(ts_rank_cd(to_tsvector('simple', content), to_tsquery('simple', %s)), 0) * 0.2 AS hybrid_score
-                    FROM document_chunks 
+                    SELECT content,
+                        (1 - (embedding <=> %s::vector)) * 0.8
+                        + COALESCE(
+                            ts_rank_cd(
+                                to_tsvector('simple', content),
+                                to_tsquery('simple', %s)
+                            ), 0
+                          ) * 0.2
+                        AS hybrid_score
+                    FROM document_chunks
                     WHERE 1=1
                 """
                 params = [query_embedding, fts_query]
-
+ 
                 if doc_id:
                     sql += " AND document_id = %s"
                     params.append(doc_id)
-                
-                # Thêm điều kiện OR ILIKE để "vớt" những từ khóa cực kỳ chính xác
+ 
                 if keyword:
-                    sql += " AND ((embedding <=> %s::vector < 0.85) OR (content ILIKE %s))"
+                    sql += " AND ((embedding <=> %s::vector < 0.85) OR content ILIKE %s)"
                     params.extend([query_embedding, f"%{keyword}%"])
                 else:
                     sql += " AND (embedding <=> %s::vector < 0.85)"
                     params.append(query_embedding)
-
+ 
                 sql += " ORDER BY hybrid_score DESC LIMIT %s"
                 params.append(limit)
-
+ 
                 cur.execute(sql, params)
                 rows = cur.fetchall()
-                
-                if not rows:
-                    return ""
-                
-                # Trả về text gộp từ các chunk có điểm cao nhất
-                return "\n\n".join([row[0] for row in rows])
-
+ 
+        if not rows:
+            return ""
+ 
+        # ── FIX CHÍNH: lọc theo relevance score ──────────────────────────────
+        relevant_chunks = []
+        for content, score in rows:
+            log.debug("[RAG] score=%.3f query=%r chunk=%r", score, user_query[:40], content[:60])
+            if score >= min_score:
+                relevant_chunks.append(content)
+ 
+        if not relevant_chunks:
+            log.info(
+                "[RAG] Không có chunk nào đạt ngưỡng %.2f cho query: %r — trả về rỗng",
+                min_score, user_query[:60],
+            )
+            return ""
+ 
+        log.info("[RAG] %d/%d chunks đạt ngưỡng %.2f", len(relevant_chunks), len(rows), min_score)
+        return "\n\n".join(relevant_chunks)
+ 
     except Exception as e:
-        print(f"!!! RAG Search Error: {e}")
+        log.error("!!! RAG Search Error: %s", e)
         return ""
-
 # --- HÀM GỌI LLM CƠ BẢN ---
 
 async def call_llm_base(
-    messages: List[Dict[str, str]],
+    messages,
     model: str = "qwen2.5:3b",
     is_json: bool = False,
     provider: str = "local",
     verify: bool = False,
-    query: str = ""
-) -> Any:
+    query: str = "",
+    # THÊM: giới hạn số token output
+    # 512 đủ cho hầu hết câu trả lời toán THCS, tránh lan man
+    max_tokens: int = 512,
+) -> any:
     local_client = ollama.AsyncClient(host=OLLAMA_HOST)
     options = merge_options({
-        "temperature": 0.1 if is_json else 0.7,
-        "top_p": 0.8,
-        "num_predict": 1024,
+        "temperature":  0.1 if is_json else 0.6,   # giảm 0.7→0.6 để ít sáng tạo hơn
+        "top_p":        0.8,
+        "num_predict":  max_tokens,                 # ← GIỚI HẠN OUTPUT
+        "stop":         ["\n\n\n", "---", "==="],   # stop sớm khi thấy separator dài
     })
-
+ 
     if provider in ["gemini", "openai"]:
-        # Định nghĩa Ollama làm last-resort ngay tại đây để
-        # closure capture đúng model/options của lần gọi hiện tại.
-        async def _ollama_fallback(msgs: list, js: bool) -> Any:
+        async def _ollama_fallback(msgs, js):
             resp = await local_client.chat(
-                model=model,
-                messages=msgs,
+                model=model, messages=msgs,
                 format="json" if js else None,
                 options=options,
             )
             return resp["message"]["content"]
-
+ 
         content = await call_ai_agent(
-            messages,
-            is_json=is_json,
-            get_context_fn=get_relevant_context,  # Tool Use cho Agent
-            ollama_fn=_ollama_fallback,            # Last resort khi cloud hết quota
+            messages, is_json=is_json,
+            get_context_fn=get_relevant_context,
+            ollama_fn=_ollama_fallback,
         )
     else:
-        # Provider local — Ollama trực tiếp, không qua Agent
         response = await local_client.chat(
-            model=model,
-            messages=messages,
+            model=model, messages=messages,
             format="json" if is_json else None,
             options=options,
         )
         content = response["message"]["content"]
-
-    # Tự kiểm chứng output nếu yêu cầu
+ 
     if verify and content and isinstance(content, str):
         content = await validate_and_fix_output(content, model=model)
-
+ 
     if is_json and isinstance(content, str):
         try:
             return json.loads(content.replace("```json", "").replace("```", "").strip())
@@ -534,6 +558,42 @@ async def call_llm_base(
             return None
     return content
 
+def _is_context_relevant(context: str, query: str, threshold: float = 0.3) -> bool:
+    """
+    Kiểm tra nhanh bằng keyword overlap xem context có liên quan đến query không.
+    Chạy TRƯỚC khi inject context vào system prompt.
+ 
+    Tại sao cần:
+      get_relevant_context đã lọc theo vector score, nhưng đôi khi
+      chunk có score vừa đủ ngưỡng nhưng nội dung lại không khớp
+      (ví dụ: cả hai đều là "toán" nhưng khác chủ đề hoàn toàn).
+ 
+    Returns:
+      True  → dùng context
+      False → bỏ qua context, để LLM tự trả lời từ kiến thức sẵn có
+    """
+    if not context or not query:
+        return False
+ 
+    def _words(text: str) -> set:
+        # Chuẩn hóa, bỏ stopword ngắn
+        text = unicodedata.normalize("NFC", text.lower())
+        return {w for w in re.findall(r'\w+', text) if len(w) > 2}
+ 
+    query_words   = _words(query)
+    context_words = _words(context[:800])  # chỉ check 800 char đầu cho nhanh
+ 
+    if not query_words:
+        return False
+ 
+    overlap  = query_words & context_words
+    score    = len(overlap) / len(query_words)
+ 
+    log.debug(
+        "[ContextRelevance] score=%.2f overlap=%s query=%r",
+        score, list(overlap)[:5], query[:50],
+    )
+    return score >= threshold
 
 # --- CÁC HÀM NGHIỆP VỤ EDU-AI ---
 
