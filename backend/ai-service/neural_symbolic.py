@@ -55,6 +55,7 @@ Danh sách topic SymPy có thể tính chính xác (dùng để điền "sympy_t
 | quadratic_fn    | a(số), [x_val(số)]                                            | Hàm số y=ax² |
 | circle          | r(số), [chord_distance(số)]                                   | Đường tròn |
 | solid           | shape('cylinder'/'cone'/'sphere'), r(số), [h(số)]             | Hình không gian 3D |
+| set_operations  | set_a(list), set_b(list) HOẶC given_intersection(list), given_union(list) | Phép toán tập hợp: giao, hợp, hiệu |
 
 Nếu bài toán KHÔNG thuộc bất kỳ topic nào: sympy_topic = null
 """
@@ -82,9 +83,14 @@ Ví dụ:
 - "Tính 2^8" → sympy_topic: "power", sympy_params: {{"base": 2, "exponent": 8}}
 - "Giải pt 2x+3=7" → sympy_topic: "linear_eq", sympy_params: {{"lhs_str": "2*x+3", "rhs_str": "7"}}
 - "ƯCLN(48, 36)" → sympy_topic: "gcd_lcm", sympy_params: {{"a": 48, "b": 36}}
-- "Hình chữ nhật a=5, b=3" → sympy_topic: "geometry_2d", sympy_params: {{"shape": "rectangle", "a": 5, "b": 3}}
 - "sin(30°)" → sympy_topic: "trig", sympy_params: {{"angle_deg": 30, "ratio": "sin"}}
-- "Kể về lịch sử toán học" → sympy_topic: null, needs_llm_only: true
+
+# ── THÊM các ví dụ tập hợp ──
+- "A={{1,2,3}}, B={{2,3,4}}, tính A∩B" → sympy_topic: "set_operations", sympy_params: {{"set_a": [1,2,3], "set_b": [2,3,4]}}
+- "Cho A={{1,2,3,4,5}}, B={{4,5,6,7,8}}, tìm A∪B và A∩B" → sympy_topic: "set_operations", sympy_params: {{"set_a": [1,2,3,4,5], "set_b": [4,5,6,7,8]}}
+- "|A∩B| bằng bao nhiêu nếu A={{1,2,3,4,5}}, B={{4,5,6,7,8}}" → sympy_topic: "set_operations", sympy_params: {{"set_a": [1,2,3,4,5], "set_b": [4,5,6,7,8]}}
+- "Kiểm tra A∩B={{3,4}}, A∪B={{1,2,3,4,5}}" → sympy_topic: "set_operations", sympy_params: {{"given_intersection": [3,4], "given_union": [1,2,3,4,5]}}
+...
 """
 
 
@@ -139,19 +145,16 @@ Bạn là giáo viên toán THCS Việt Nam. Nhận kết quả tính toán chí
 hãy trình bày lời giải HOÀN CHỈNH cho học sinh, theo format:
 
 ## Bài giải
-
 **Bước 1: ...**
-[nội dung]
-
-**Bước 2: ...**
 ...
-
 **Kết luận:** ...
 
 Quy tắc:
 - Chỉ dùng Tiếng Việt
 - Công thức dùng $...$
 - KHÔNG bịa kết quả — chỉ được dùng kết quả SymPy đã cung cấp
+- Với bài tập tập hợp: dùng ký hiệu $A \\cap B$, $A \\cup B$, $A \\setminus B$
+- |A∩B| = số phần tử của tập giao, KHÔNG phải giá trị số học
 - Trình bày rõ ràng, phù hợp học sinh THCS
 """
 

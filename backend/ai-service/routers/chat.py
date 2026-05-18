@@ -69,7 +69,9 @@ class ChatRequest(BaseModel):
     model: str = "qwen2.5:3b"
     messages: List[Message]
     stream: bool = True
-
+    session_id: Optional[int] = None
+    class_id: Optional[int] = None
+    provider: str = "local"
 
 class ClassifyRequest(BaseModel):
     prompt: str
@@ -458,6 +460,9 @@ async def chat_agent(req: ChatRequest):
         user_input=last_user_msg,
         conversation_history=conversation_history,
         is_grading_mode=is_gen_mode,
+        session_id=req.session_id,
+        class_id=req.class_id,
+        provider=req.provider,
     )
 
     return {

@@ -167,6 +167,80 @@ class Grade6Solvers:
         ]
         return SolverResult(True, "ƯCLN và BCNN",
                             {"gcd": g, "lcm": l}, "", steps)
+        
+    @staticmethod
+    def set_operations(
+        set_a: list = None,
+        set_b: list = None,
+        given_intersection: list = None,
+        given_union: list = None,
+    ) -> SolverResult:
+
+        def fmt(s):
+            return "{" + ", ".join(map(str, s)) + "}" if s else "∅"
+
+        if set_a is not None and set_b is not None:
+            A, B = set(set_a), set(set_b)
+            intersection = sorted(A & B)
+            union = sorted(A | B)
+            difference_ab = sorted(A - B)
+            difference_ba = sorted(B - A)
+
+            steps = [
+                _step("Tập hợp A và B",
+                    f"A = {fmt(sorted(A))}\nB = {fmt(sorted(B))}",
+                    f"A = {fmt(sorted(A))}, B = {fmt(sorted(B))}"),
+                _step("Giao A∩B — phần tử thuộc cả A lẫn B",
+                    f"A∩B = {fmt(intersection)}",
+                    f"A cap B = {fmt(intersection)}"),
+                _step("Số phần tử của A∩B",
+                    f"|A∩B| = {len(intersection)}",
+                    f"|A cap B| = {len(intersection)}"),
+                _step("Hợp A∪B — phần tử thuộc A hoặc B",
+                    f"A∪B = {fmt(union)}",
+                    f"A cup B = {fmt(union)}"),
+                _step("Hiệu A\\B",
+                    f"A\\B = {fmt(difference_ab)}",
+                    f"A setminus B = {fmt(difference_ab)}"),
+            ]
+            result = {
+                "intersection": intersection,
+                "union": union,
+                "difference_ab": difference_ab,
+                "difference_ba": difference_ba,
+                "intersection_size": len(intersection),
+                "union_size": len(union),
+            }
+
+        elif given_intersection is not None and given_union is not None:
+            I = set(given_intersection)
+            U = set(given_union)
+            valid = I.issubset(U)
+            valid_text = "Hợp lệ" if valid else "Không hợp lệ"
+            symbol = "checkmark" if valid else "times"
+
+            steps = [
+                _step("Dữ liệu đã cho",
+                    f"A∩B = {fmt(sorted(I))}\nA∪B = {fmt(sorted(U))}", ""),
+                _step("Kiểm tra tính hợp lệ (A∩B ⊆ A∪B)",
+                    valid_text,
+                    f"A cap B subseteq A cup B: {symbol}"),
+                _step("Số phần tử",
+                    f"|A∩B| = {len(I)}, |A∪B| = {len(U)}", ""),
+            ]
+            result = {
+                "given_intersection": sorted(I),
+                "given_union": sorted(U),
+                "is_valid": valid,
+                "intersection_size": len(I),
+                "union_size": len(U),
+            }
+
+        else:
+            return SolverResult(False, "set_operations", None,
+                                error="Cần cung cấp set_a+set_b hoặc given_intersection+given_union")
+
+        return SolverResult(True, "Tập hợp", result, "", steps)
 
     # ── Phân số: rút gọn, quy đồng, các phép tính ──
     @staticmethod
@@ -829,6 +903,7 @@ class MathEngine:
         "fraction": Grade6Solvers.fraction_ops,
         "percentage": Grade6Solvers.percentage,
         "geometry_2d": Grade6Solvers.geometry_2d,
+        "set_operations": Grade6Solvers.set_operations,
         # Grade 7
         "square_root": Grade7Solvers.square_root,
         "absolute_value": Grade7Solvers.absolute_value,

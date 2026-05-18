@@ -14,7 +14,6 @@ load_dotenv()
 logger = logging.getLogger(__name__)
 
 
-
 MAX_REFLECT_RETRIES = 2   # Số lần reflect tối đa trước khi chấp nhận kết quả
 AGENT_MODEL_GEMINI  = "gemini-2.0-flash"      # Valid Gemini API model ID
 AGENT_MODEL_OPENAI  = "gpt-4o-mini"
@@ -253,6 +252,7 @@ class EduAgent:
         self,
         messages: List[Dict[str, str]],
         is_json: bool = False,
+        skip_gate=False, skip_reflect=False
     ) -> Any:
         """
         Chạy pipeline Agent. Check quota TRƯỚC MỖI BƯỚC để tránh
@@ -264,7 +264,7 @@ class EduAgent:
         user_query = _extract_last_user_message(messages)
 
         # ── Bước 1: GATE — chỉ chạy khi còn cloud ─────────────────────
-        if self._cloud_available():
+        if not skip_gate and self._cloud_available():
             gate_result = await self._step_gate(user_query)
             if not gate_result["in_scope"]:
                 logger.info("[Agent] GATE rejected")
@@ -286,7 +286,7 @@ class EduAgent:
         answer = await self._step_answer(enriched_messages, is_json)
 
         # ── Bước 4: REFLECT — check lại quota SAU Answer vì có thể đã hết ──
-        if self._cloud_available():
+        if not skip_reflect and self._cloud_available():
             reflection = await self._step_reflect(user_query, answer)
             if not reflection["ok"]:
                 logger.info("[Agent] REFLECT fail: %s — regenerating", reflection["issue"])
@@ -458,6 +458,7 @@ async def call_ai_agent(
     is_json: bool = False,
     get_context_fn: Optional[ContextFn] = None,
     ollama_fn: Optional[LLMFn] = None,
+    skip_gate=False, skip_reflect=False
 ) -> Any:
     provider = os.getenv("AI_PROVIDER", "gemini").lower()
     if (not _quota_state.is_available("openai") and
@@ -492,7 +493,8 @@ async def call_ai_agent(
         primary_key=primary_key,
         fallback_key=fallback_key,
     )
-    return await agent.run(messages, is_json=is_json)
+    return await agent.run(messages, is_json=is_json,skip_gate=skip_gate, 
+                           skip_reflect=skip_reflect)
 
 
 # ---------------------------------------------------------------------------

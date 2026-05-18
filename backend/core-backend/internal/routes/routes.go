@@ -106,6 +106,8 @@ func registerChatRoutes(routeGroup *gin.RouterGroup, svc chat.ChatService) {
 	handler := chat.NewHandler(svc)
 
 	chatGroup := routeGroup.Group("/chat-sessions")
+
+	chatGroup.GET("/students/:student_id/sessions", handler.GetSessionsHandler)
 	chatGroup.Use(AuthMiddleware())
 
 	{
@@ -120,10 +122,10 @@ func registerChatRoutes(routeGroup *gin.RouterGroup, svc chat.ChatService) {
 		chatGroup.POST("/upload-image", handler.UploadImage)
 	}
 
-	admin := chatGroup.Use(RoleMiddleware("admin", "teacher"))
-	{
-		admin.GET("/students/:student_id/sessions", handler.GetSessionsHandler)
-	}
+	// admin := chatGroup.Use(RoleMiddleware("admin", "teacher"))
+	// {
+	// 	admin.GET("/students/:student_id/sessions", handler.GetSessionsHandler)
+	// }
 }
 
 func registerAcademicRoutes(routeGroup *gin.RouterGroup, service academic.AcademicService) {

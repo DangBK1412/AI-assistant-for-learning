@@ -138,33 +138,79 @@ Bạn đang ở chế độ GIẢI BÀI.
 	}
 }
 
-func (s *Service) ProcessMessageStream(sessionID, studentID, classID uint, content string, dataChan chan<- string, isGenMode bool) error {
+func (s *Service) ProcessMessageStream(
+	sessionID, studentID, classID uint,
+	content string,
+	dataChan chan<- string,
+	isGenMode bool,
+) error {
 	config, _ := s.aiConfigService.GetEffectiveConfig(classID)
 
+	// ── Build system prompt ────────────────────────────────────────────────
 	var systemPrompt string
 	if isGenMode {
-		systemPrompt = `Bạn là giáo viên chấm bài. Học sinh vừa gửi đáp án bài tập.
-NHIỆM VỤ: Nhận xét từng câu trả lời, chỉ ra lỗi sai (nếu có), giải thích ngắn gọn.
-KHÔNG ra thêm bài tập mới. KHÔNG hỏi thêm câu hỏi. Chỉ nhận xét và chữa bài.`
+		systemPrompt = `Bạn là giáo viên toán THCS chấm bài.
+
+QUY TẮC BẮT BUỘC:
+- Xác nhận ĐÚNG hoặc SAI cho từng câu, KHÔNG làm gì khác
+- Nếu ĐÚNG: chỉ viết "✓ Đúng" và 1 câu khen ngắn
+- Nếu SAI: chỉ ra lỗi cụ thể + kết quả đúng, tối đa 2 câu
+- TUYỆT ĐỐI không thêm lý thuyết, không đề xuất cách viết khác
+- TUYỆT ĐỐI không bịa thêm thông tin toán học không có trong bài
+- Trả lời tối đa 5 dòng`
 	} else {
 		systemPrompt = s.aiConfigService.BuildSystemPrompt(config)
 	}
 
-	mode := detectAIMode(content)
-	modeInstruction := buildModeInstruction(mode)
+	// ── Đọc active exercise từ Redis (1 lần duy nhất) ─────────────────────
+	activeExerciseJSON := s.GetActiveExercise(sessionID)
 
-	if !isGenMode {
-		systemPrompt = strings.TrimSpace(systemPrompt) + "\n\nYÊU CẦU CHUNG: Luôn tuân thủ cấu hình AI hiện tại. Trả lời đúng trọng tâm, ngắn gọn và rõ ràng. Nếu cần chi tiết, giữ câu trả lời trong phạm vi 3-5 câu."
+	// Inject bài tập vào system prompt nếu đang giải
+	if activeExerciseJSON == "" && s.GetSessionCurrentTopic(sessionID) != 0 {
+		lastMsgs, err := s.repo.GetLastMessages(sessionID, 6)
+		if err == nil {
+			for _, m := range lastMsgs {
+				if m.SenderRole == "assistant" && s.containsExerciseKeywords(m.Content) {
+					// Tạo active_exercise tạm từ DB
+					tmpEx, _ := json.Marshal(map[string]interface{}{
+						"question":   m.Content,
+						"topic_id":   s.GetSessionCurrentTopic(sessionID),
+						"message_id": m.ID,
+					})
+					activeExerciseJSON = string(tmpEx)
+
+					// Cache lại vào Redis để lần sau không cần query DB
+					conn := s.redisPool.Get()
+					conn.Do("SETEX",
+						fmt.Sprintf("active_exercise:%d", sessionID),
+						3600,
+						activeExerciseJSON,
+					)
+					conn.Close()
+
+					log.Printf("[EduAI] Restored active_exercise from DB for session %d", sessionID)
+					break
+				}
+			}
+		}
 	}
 
+	// Detect grading mode muộn: có bài tập active + học sinh đang nộp đáp án
+	if !isGenMode && activeExerciseJSON != "" && s.isSubmittingAnswer(content) {
+		isGenMode = true
+		log.Printf("[EduAI] Active exercise + answer detected → grading mode")
+	}
+
+	// ── Temperature ────────────────────────────────────────────────────────
 	temperature := 0.7
 	if isGenMode {
-		// For grading mode, use lower temperature for consistency
 		temperature = 0.3
 	} else if config != nil {
 		temperature = s.aiConfigService.MapDifficultyToTemp(config.DifficultyLevel)
 	}
 
+	mode := detectAIMode(content)
+	modeInstruction := buildModeInstruction(mode)
 	switch mode {
 	case ModeConfirm:
 		temperature = 0.2
@@ -176,6 +222,7 @@ KHÔNG ra thêm bài tập mới. KHÔNG hỏi thêm câu hỏi. Chỉ nhận x�
 
 	log.Printf("[AI MODE] %s | content: %s", mode, content)
 
+	// ── Lưu user message ───────────────────────────────────────────────────
 	userMsg := &models.Message{
 		SessionID:  sessionID,
 		SenderRole: "user",
@@ -185,7 +232,8 @@ KHÔNG ra thêm bài tập mới. KHÔNG hỏi thêm câu hỏi. Chỉ nhận x�
 		return fmt.Errorf("failed to save user message: %w", err)
 	}
 
-	const windowSize = 10
+	// ── Build conversation history ─────────────────────────────────────────
+	const windowSize = 15
 
 	sessionSummary := s.GetSessionSummary(sessionID)
 	if sessionSummary == "" {
@@ -207,6 +255,7 @@ KHÔNG ra thêm bài tập mới. KHÔNG hỏi thêm câu hỏi. Chỉ nhận x�
 		},
 	}
 
+	// FIX 3: chỉ inject summary 1 lần, không inject 2 lần
 	if sessionSummary != "" {
 		aiMessages = append(aiMessages, map[string]string{
 			"role":    "system",
@@ -221,6 +270,7 @@ KHÔNG ra thêm bài tập mới. KHÔNG hỏi thêm câu hỏi. Chỉ nhận x�
 		})
 	}
 
+	// ── Token count + metadata ─────────────────────────────────────────────
 	inputContentForToken := ""
 	for _, m := range aiMessages {
 		inputContentForToken += m["content"] + " "
@@ -233,22 +283,24 @@ KHÔNG ra thêm bài tập mới. KHÔNG hỏi thêm câu hỏi. Chỉ nhận x�
 	})
 	dataChan <- string(initialMeta)
 
+	// ── Gọi AI agent ───────────────────────────────────────────────────────
 	reqBody := map[string]interface{}{
 		"model":       "qwen2.5:3b",
 		"messages":    aiMessages,
 		"stream":      false,
 		"temperature": temperature,
-		"max_tokens":  512,
-		"top_p":       0.9,
+		// "max_tokens":  512,
+		"top_p":      0.9,
+		"session_id": sessionID,
+		"class_id":   classID,
+		"provider": "openai",
 	}
 
 	jsonData, _ := json.Marshal(reqBody)
-
 	req, err := http.NewRequest("POST", s.AIServiceURL+"/v1/chat/agent", bytes.NewBuffer(jsonData))
 	if err != nil {
 		return err
 	}
-
 	req.Header.Set("Content-Type", "application/json")
 	if s.InternalKey != "" {
 		req.Header.Set("X-Internal-Key", s.InternalKey)
@@ -264,7 +316,6 @@ KHÔNG ra thêm bài tập mới. KHÔNG hỏi thêm câu hỏi. Chỉ nhận x�
 	if err != nil {
 		return err
 	}
-
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("AI Service returned status %d: %s", resp.StatusCode, string(bodyBytes))
 	}
@@ -277,42 +328,59 @@ KHÔNG ra thêm bài tập mới. KHÔNG hỏi thêm câu hỏi. Chỉ nhận x�
 		return err
 	}
 
-	fullContent := bytes.NewBufferString(agentResp.Response)
-	outputTokenCount := s.GetTokenCount(fullContent.String())
+	// ── Xử lý response ────────────────────────────────────────────────────
+	responseText := agentResp.Response
+	outputTokenCount := s.GetTokenCount(responseText)
 
 	payload, _ := json.Marshal(map[string]interface{}{
-		"content":       agentResp.Response,
+		"content":       responseText,
 		"output_tokens": outputTokenCount,
 		"input_tokens":  inputTokenCount,
 		"status":        "completed",
 	})
-
 	dataChan <- string(payload)
 
-	if fullContent.Len() > 0 {
-		aiMsg := &models.Message{
-			SessionID:  sessionID,
-			SenderRole: "assistant",
-			Content:    fullContent.String(),
-		}
-
-		if err := s.repo.SaveMessage(aiMsg); err != nil {
-			log.Printf("Lỗi lưu tin nhắn Assistant: %v", err)
-		}
-
-		if isGenMode {
-			s.triggerMasteryAnalysis(sessionID, studentID, content, fullContent.String())
-		}
-
-		s.triggerAnalyzeIfNeeded(sessionID, studentID, content, aiMsg.ID)
-
-		go func() {
-			recentHistory, _ := s.repo.GetLastMessages(sessionID, 30)
-			if summary, err := s.summarizeSessionHistory(recentHistory); err == nil && summary != "" {
-				s.SetSessionSummary(sessionID, summary)
-			}
-		}()
+	if responseText == "" {
+		return nil
 	}
+
+	// FIX 1: lưu AI message đúng 1 lần
+	aiMsg := &models.Message{
+		SessionID:  sessionID,
+		SenderRole: "assistant",
+		Content:    responseText,
+	}
+	if err := s.repo.SaveMessage(aiMsg); err != nil {
+		log.Printf("Lỗi lưu tin nhắn Assistant: %v", err)
+	}
+
+	// FIX 2: xoá active_exercise đúng 1 lần, chỉ khi isGenMode
+	if isGenMode {
+		conn := s.redisPool.Get()
+		conn.Do("DEL", fmt.Sprintf("active_exercise:%d", sessionID))
+		conn.Close()
+		log.Printf("[EduAI] Active exercise cleared for session %d", sessionID)
+
+		s.triggerMasteryAnalysis(sessionID, studentID, content, responseText)
+	}
+
+	s.triggerAnalyzeIfNeeded(sessionID, studentID, content, aiMsg.ID)
+
+	// // Summarize mỗi 3 message để không block response
+	// conn := s.redisPool.Get()
+	// msgCountKey := fmt.Sprintf("msg_count:%d", sessionID)
+	// msgCount, _ := redis.Int(conn.Do("INCR", msgCountKey))
+	// conn.Do("EXPIRE", msgCountKey, 86400)
+	// conn.Close()
+
+	// if msgCount%3 == 0 {
+	// 	go func() {
+	// 		recentHistory, _ := s.repo.GetLastMessages(sessionID, 20)
+	// 		if summary, err := s.summarizeSessionHistory(recentHistory); err == nil && summary != "" {
+	// 			s.SetSessionSummary(sessionID, summary)
+	// 		}
+	// 	}()
+	// }
 
 	return nil
 }
@@ -621,18 +689,20 @@ func (s *Service) ProcessMessageWithDetection(sessionID uint, studentID uint, co
 	effectiveGenMode := isGenMode
 
 	if !effectiveGenMode {
-		// Check Redis: co topic dang active khong?
+		// Ưu tiên check active_exercise trước (chính xác nhất)
+		activeExercise := s.GetActiveExercise(sessionID)
 		activeTopicID := s.GetSessionCurrentTopic(sessionID)
-		if activeTopicID != 0 {
-			// Co topic active → co the hoc sinh dang tra loi bai tap
-			// Kiem tra them: content co dang nop dap an khong va co khop topic khong
-			if s.isSubmittingAnswer(content) && s.verifyAnswerMatchesTopic(sessionID, content) {
-				effectiveGenMode = true
-				log.Printf("[EduAI] Detected answer submission for topic_id=%d", activeTopicID)
-			}
-		} else {
-			// Khong co Redis topic → dung logic cu
-			isMultipleAnswers := strings.Contains(strings.ToLower(content), "bài") || strings.Contains(content, ":")
+
+		hasActiveContext := activeExercise != "" || activeTopicID != 0
+
+		if hasActiveContext && s.isSubmittingAnswer(content) {
+			effectiveGenMode = true
+			log.Printf("[EduAI] Detected answer submission, activeExercise=%v, topicID=%d",
+				activeExercise != "", activeTopicID)
+		} else if !hasActiveContext {
+			// Fallback: check DB history
+			isMultipleAnswers := strings.Contains(strings.ToLower(content), "bài") ||
+				strings.Contains(content, ":")
 			if (s.checkMilestone(content) || isMultipleAnswers) && s.isAnsweringExtended(sessionID) {
 				effectiveGenMode = true
 			}
@@ -654,28 +724,38 @@ func (s *Service) ProcessMessageWithDetection(sessionID uint, studentID uint, co
 func (s *Service) isSubmittingAnswer(content string) bool {
 	c := strings.ToLower(strings.TrimSpace(content))
 
-	// Pattern kiet qua / dap an ro rang
 	answerPatterns := []string{
-		"kết quả", "ket qua",
-		"đáp án", "dap an",
-		"bằng", "bang",
-		"= ", "là ",
-		"em nghĩ", "em nghi",
-		"em làm được", "em lam duoc",
-		"giải được", "giai duoc",
-		"tính ra", "tinh ra",
+		"kết quả", "ket qua", "đáp án", "dap an",
+		"bằng", "bang", "= ", "là ",
+		"em nghĩ", "em nghi", "em làm được",
+		"giải được", "tính ra",
+		"tôi trả lời", "câu trả lời",
+		"bài 1", "bài 2", "câu 1", "câu 2",
+		"phải không", "phai khong",
+		"đúng không", "dung khong",
 	}
-
 	for _, p := range answerPatterns {
 		if strings.Contains(c, p) {
 			return true
 		}
 	}
 
-	// Chi co so va dau phay/cach → likely la dap an
-	// VD: "-5 -2 0 3 7" hoac "1, 2, 3"
-	numericOnly := regexp.MustCompile(`^[\d\s\,\.\-\+\/\(\)]+$`)
+	// Numeric only
+	numericOnly := regexp.MustCompile(`^[\d\s\,\.\;\-\+\/\(\)]+$`)
 	if numericOnly.MatchString(strings.TrimSpace(content)) && len(content) > 1 {
+		return true
+	}
+
+	// FIX: set notation answer — "A={...}, B={...}" hoặc "{-4, -2, 1, 3}"
+	setNotation := regexp.MustCompile(`[A-Za-z]?\s*=?\s*\{[\d\s\,\.\;\-\+]+\}`)
+	if setNotation.MatchString(content) {
+		return true
+	}
+
+	// FIX: chỉ có chữ cái + số + dấu phân cách → likely là đáp án liệt kê
+	// VD: "-4 -2 1 3" hoặc "-4; -2; 1; 3"
+	listAnswer := regexp.MustCompile(`^[\d\s\,\.\;\-\+A-Za-z\{\}]+$`)
+	if listAnswer.MatchString(strings.TrimSpace(content)) && len(content) > 3 {
 		return true
 	}
 
@@ -751,6 +831,18 @@ func (s *Service) detectExerciseRequest(content string) bool {
 		}
 	}
 	return false
+}
+
+func (s *Service) GetActiveExercise(sessionID uint) string {
+	conn := s.redisPool.Get()
+	defer conn.Close()
+
+	key := fmt.Sprintf("active_exercise:%d", sessionID)
+	val, err := redis.String(conn.Do("GET", key))
+	if err != nil {
+		return ""
+	}
+	return val
 }
 
 func (s *Service) PushGenQuestionTask(topicID uint, sessionID uint, userContent string, classID uint) error {
@@ -928,8 +1020,13 @@ func (s *Service) ClassifyTopic(content string, topics []models.Topic) uint {
 }
 
 func (s *Service) isAnsweringExtended(sessionID uint) bool {
-	history, _ := s.repo.GetMessagesBySession(sessionID, 0, 3)
+	// Ưu tiên Redis active_exercise (chính xác nhất)
+	if s.GetActiveExercise(sessionID) != "" {
+		return true
+	}
 
+	// Fallback: check 10 message gần nhất (tăng từ 3 → 10)
+	history, _ := s.repo.GetMessagesBySession(sessionID, 0, 10)
 	for _, m := range history {
 		if m.SenderRole == "assistant" && s.containsExerciseKeywords(m.Content) {
 			return true
@@ -939,7 +1036,16 @@ func (s *Service) isAnsweringExtended(sessionID uint) bool {
 }
 
 func (s *Service) containsExerciseKeywords(text string) bool {
-	indicators := []string{"?", "hãy giải", "tính", "tìm x", "đáp án là gì", "bài tập:"}
+	indicators := []string{
+		// Cũ (giữ lại)
+		"?", "hãy giải", "tính", "tìm x", "đáp án là gì", "bài tập:",
+		// Thêm mới — bao phủ các dạng bài tập THCS phổ biến
+		"hãy", "hãy tìm", "hãy sắp xếp", "hãy liệt kê", "hãy xác định",
+		"hãy viết", "hãy chứng minh", "hãy rút gọn",
+		"sắp xếp", "liệt kê", "xác định", "tìm tập hợp",
+		"cho biết", "cho tập hợp", "cho hình", "cho tam giác",
+		"tập hợp", "phần tử", "thuộc", "không thuộc",
+	}
 	t := strings.ToLower(text)
 	for _, ind := range indicators {
 		if strings.Contains(t, ind) {

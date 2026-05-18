@@ -4,6 +4,7 @@ AI_Models/
 hf_cache/
 data/
 node_modules/
+data/
 
 # === Tầng 2: Git & IDE (Rác phát triển) ===
 .git

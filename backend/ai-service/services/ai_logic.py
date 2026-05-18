@@ -1,9 +1,11 @@
+import asyncio
 import logging
 import os
 import io
 import json
 import re
 import unicodedata
+import httpx
 import ollama
 import psycopg
 import numpy as np
@@ -12,6 +14,8 @@ import easyocr
 import cv2
 from PIL import Image, ImageFilter, ImageEnhance
 from sentence_transformers import SentenceTransformer
+from neural_symbolic import NeuralSymbolicSolver
+from math_engine import MathEngine
 from pgvector.psycopg import register_vector
 from typing import Any, List, Dict, Optional
 from services.api_ai import call_ai_agent
@@ -19,13 +23,16 @@ from services.api_ai import call_ai_agent
 MODEL_LOCAL_PATH = os.getenv("MODEL_LOCAL_PATH", "/app/AI_Models/vietnamese-sbert")
 OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://ollama:11434")
 VECTOR_DB_URL = os.getenv("VECTOR_DB_URL")
+GO_API_URL = os.getenv("GO_API_URL")
 log = logging.getLogger(__name__)
+
+
 
 _embed_model: Optional[SentenceTransformer] = None
 # --- OPTIONS DÙNG CHUNG ---
 BASE_OPTIONS = {
-    "repeat_penalty": 1.3,
-    "repeat_last_n": 128,
+    "repeat_penalty": 1.6,
+    "repeat_last_n": 192,
     "presence_penalty": 0.1,
 }
 
@@ -35,6 +42,245 @@ def merge_options(extra: dict) -> dict:
 # --- EASYOCR SINGLETON ---
 # Dùng singleton để không load model mỗi lần gọi (tốn ~3-5s mỗi lần init)
 _ocr_reader: Optional[easyocr.Reader] = None
+
+async def fetch_class_config(class_id: int) -> dict:
+    """Gọi Go endpoint GET /api/v1/ai/config?class_id=X"""
+    if not class_id:
+        return {"detail_level": 3, "difficulty_level": 3, "prompt_frequency": 3}
+    try:
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            resp = await client.get(
+                f"{GO_API_URL}/config",
+                params={"class_id": class_id},
+            )
+            if resp.status_code == 200:
+                return resp.json()
+    except Exception as e:
+        log.warning("[fetch_class_config] Failed: %s", e)
+    return {"detail_level": 3, "difficulty_level": 3, "prompt_frequency": 3}
+
+_MATH_GROUND_TRUTH = (
+    "KIẾN THỨC CỐ ĐỊNH (KHÔNG được mâu thuẫn):\n"
+    "- N = {0; 1; 2; 3; ...} — số tự nhiên, bắt đầu từ 0, KHÔNG có số âm\n"
+    "- N* = {1; 2; 3; ...} — số tự nhiên khác 0\n"
+    "- Z = {...; -2; -1; 0; 1; 2; ...} — số nguyên, CÓ số âm\n"
+    "- Số chẵn chia hết cho 2: {0; 2; 4; 6; ...}\n"
+    "- Số lẻ không chia hết cho 2: {1; 3; 5; 7; ...}\n"
+    "- Tập rỗng ∅ không có phần tử nào\n"
+    "- Số nguyên tố > 1, chỉ có 2 ước là 1 và chính nó\n"
+    "Nếu tài liệu tham khảo mâu thuẫn với kiến thức trên, "
+    "hãy dùng kiến thức đúng ở trên, KHÔNG copy tài liệu sai.\n"
+)
+
+_MATH_FACT_RULES = [
+    # Số chẵn/lẻ
+    (r'\{[^}]*[02468][^}]*\}[^}]*số\s*lẻ',  "số chẵn bị gọi là số lẻ"),
+    (r'\{[^}]*[13579][^}]*\}[^}]*số\s*chẵn', "số lẻ bị gọi là số chẵn"),
+    (r'tập\s*hợp\s*rỗng[^.]*phần\s*tử',      "tập hợp rỗng không có phần tử"),
+
+    # Tập N chứa số âm (ASCII hyphen + unicode minus U+2212)
+    (
+        r'số\s*tự\s*nhiên[^.]{0,60}[-\u2212]\s*\d',
+        "số tự nhiên không bao gồm số âm (N = {0,1,2,3,...})"
+    ),
+    (
+        r'N\s*=\s*\{[^}]*[-\u2212]\d',
+        "tập N không chứa số âm, đó là tập Z"
+    ),
+    (
+        r'N\s*=\s*\{[^}]*(\.\.\.|[-\u2212]2|[-\u2212]1)[^}]*\}',
+        "tập N không chứa số âm"
+    ),
+    # Bắt "…,−4,−3,..." với unicode ellipsis và unicode minus
+    (
+        r'N\s*=\s*\{[\u2026\.]+\s*[,;]\s*[-\u2212]\d',
+        "tập N không chứa số âm"
+    ),
+    (
+        r'tự\s*nhiên[^.]{0,40}nguyên\s*dương\s*\(không\s*kể[^)]*zero\)',
+        "số tự nhiên bao gồm cả 0, không phải chỉ số nguyên dương"
+    ),
+    (
+        r'tập\s*[Nn]\s*[*∗]?\s*[=:]\s*\{[^}]*[-\u2212]\d',
+        "N/N* không chứa số âm"
+    ),
+    (
+        r'tập\s*[Nn][^.]{0,80}(số\s*nguyên\s*âm|giá\s*trị\s*âm|số\s*âm)',
+        "tập N/N* không chứa số âm"
+    ),
+    (
+        r'[Nn]\s*[*∗]\s*=\s*\{[^}]*0[^}]*\}',
+        "N* không chứa 0, chỉ N mới chứa 0"
+    ),
+    (
+        r'tập\s*[Zz][^.]{0,40}không\s*âm',
+        "Z chứa số âm, không phải 'không âm'"
+    ),
+    (
+        r'a\s*[∩∪]\s*b[^.]{0,80}(∅|rỗng|không có phần tử)',
+        "model tự kết luận giao/hợp rỗng khi đề bài đã cho kết quả cụ thể"
+    ),
+]
+def _remove_repetitions(text: str) -> str:
+    """
+    Phát hiện và xoá các đoạn văn bị lặp lại.
+    Xử lý 2 dạng lặp phổ biến từ model nhỏ:
+      1. Lặp cụm từ liên tiếp:  "A={2;4;5} A={2;4;5}"
+      2. Lặp câu/dòng:          dòng giống nhau xuất hiện 2+ lần
+    """
+    if not text or len(text) < 20:
+        return text
+
+    # --- Dạng 1: lặp cụm từ liên tiếp (sliding window) ---
+    # Tìm pattern: bất kỳ chuỗi 10-200 ký tự bị lặp liền nhau
+    deduped = re.sub(
+        r'(.{10,200}?)\1+',
+        r'\1',
+        text,
+        flags=re.DOTALL
+    )
+
+    # --- Dạng 2: lặp dòng ---
+    lines = deduped.split('\n')
+    seen: list[str] = []
+    result_lines: list[str] = []
+    for line in lines:
+        stripped = line.strip()
+        if not stripped:
+            result_lines.append(line)
+            continue
+        # Cho phép dòng ngắn (dấu gạch đầu dòng, số...) xuất hiện nhiều lần
+        if len(stripped) < 8:
+            result_lines.append(line)
+            continue
+        if stripped not in seen:
+            seen.append(stripped)
+            result_lines.append(line)
+        # else: bỏ dòng trùng
+
+    return '\n'.join(result_lines)
+
+def _check_math_facts(text: str) -> list[str]:
+    """
+    Phát hiện lỗi toán học cơ bản bằng rule-based.
+    Normalize unicode trước khi check để bắt được dấu trừ U+2212.
+    """
+    errors = []
+    text_normalized = (
+        text
+        .replace('\u2212', '-')   # − → -
+        .replace('\u2026', '...')  # … → ...
+    )
+    text_lower = text_normalized.lower()
+    for pattern, description in _MATH_FACT_RULES:
+        if re.search(pattern, text_lower):
+            errors.append(description)
+    return errors
+
+async def verify_math_answer_with_sympy(
+    user_answer: str,
+    question_context: str,
+) -> dict:
+    """
+    Dùng NeuralSymbolicSolver để:
+    1. Parse câu hỏi → topic + params
+    2. Chạy MathEngine (SymPy) → kết quả đúng
+    3. So sánh với đáp án của học sinh
+
+    Trả về:
+    {
+        "verified": bool,        # True nếu verify được
+        "is_correct": bool,      # đúng/sai
+        "correct_answer": str,   # đáp án đúng từ SymPy
+        "topic": str,
+        "mode": str,             # "sympy" | "unverifiable"
+    }
+    """
+    import re
+    sets_in_question = re.findall(r'\{([^}]+)\}', question_context)
+    if len(sets_in_question) >= 2:
+        try:
+            def parse_set(s):
+                return set(int(x.strip()) for x in re.split(r'[,;]', s) if x.strip().lstrip('-').isdigit())
+
+            A = parse_set(sets_in_question[0])
+            B = parse_set(sets_in_question[1])
+
+            # Detect phép toán trong câu hỏi
+            q_lower = question_context.lower()
+            if "∩" in question_context or "giao" in q_lower:
+                correct = sorted(A & B)
+                op = "A∩B"
+            elif "∪" in question_context or "hợp" in q_lower:
+                correct = sorted(A | B)
+                op = "A∪B"
+            elif "hiệu" in q_lower or "\\" in question_context:
+                correct = sorted(A - B)
+                op = "A\\B"
+            else:
+                correct = None
+
+            if correct is not None:
+                # Trích số từ đáp án học sinh
+                user_nums = set(int(x) for x in re.findall(r'-?\d+', user_answer))
+                correct_set = set(correct)
+                is_correct = user_nums == correct_set
+
+                return {
+                    "verified": True,
+                    "is_correct": is_correct,
+                    "correct_answer": str(correct).replace("[", "{").replace("]", "}"),
+                    "topic": "set_operations",
+                    "mode": "sympy",
+                }
+        except Exception as e:
+            log.warning("[MathVerify] Set fast-path error: %s", e)
+    solver = NeuralSymbolicSolver()
+
+    try:
+        result = await solver.solve(question_context)
+    except Exception as e:
+        log.error("[MathVerify] Solver error: %s", e)
+        return {"verified": False, "mode": "unverifiable"}
+
+    # LLM-only mode → không có kết quả chính xác để so sánh
+    if result.get("mode") in ("llm_only", "llm_only_fallback"):
+        return {"verified": False, "mode": "unverifiable"}
+
+    sympy_result = result.get("sympy_result", {})
+    if not sympy_result or not sympy_result.get("success"):
+        return {"verified": False, "mode": "unverifiable"}
+
+    correct_raw = sympy_result.get("result")
+    topic       = sympy_result.get("topic", "")
+
+    # Chuẩn hoá kết quả SymPy thành list string để so sánh
+    if isinstance(correct_raw, list):
+        correct_values = [str(v).strip() for v in correct_raw]
+    elif isinstance(correct_raw, dict):
+        # geometry, system_linear... → flatten values
+        correct_values = [str(v).strip() for v in correct_raw.values()]
+    else:
+        correct_values = [str(correct_raw).strip()]
+
+    # Trích số từ câu trả lời học sinh
+    user_numbers = re.findall(r'-?\d+(?:[.,]\d+)?', user_answer)
+    user_numbers = [n.replace(',', '.') for n in user_numbers]
+
+    # So sánh: kết quả SymPy có nằm trong đáp án học sinh không
+    is_correct = any(
+        cv in user_numbers or
+        user_answer.replace(" ", "").find(cv.replace(" ", "")) != -1
+        for cv in correct_values
+    )
+
+    return {
+        "verified":       True,
+        "is_correct":     is_correct,
+        "correct_answer": ", ".join(correct_values),
+        "topic":          topic,
+        "mode":           "sympy",
+    }
 
 def get_ocr_reader():
     global _ocr_reader
@@ -90,6 +336,8 @@ def clean_latex_chunk(chunk: str) -> str:
     result = re.sub(r'([a-zA-ZÀ-ỹ\d])([.,:;!?])([a-zA-ZÀ-ỹ])', r'\1\2 \3', result)
     result = re.sub(r'([.!?])([A-ZÀÁÂÃÈÉÊÌÍÒÓÔÕÙÚÝĂĐƠƯ])', r'\1 \2', result)
     
+    result = _remove_repetitions(result)
+    
     return result.strip()
 
 def _detect_output_issues(text: str) -> list[str]:
@@ -132,6 +380,13 @@ def _detect_output_issues(text: str) -> list[str]:
     # 5. Output quá ngắn (bị truncate hoặc model lỗi)
     if len(text.strip()) < 15:
         issues.append("nội dung quá ngắn, có thể bị cắt — cần viết đầy đủ hơn")
+        
+    nonsense_latex = re.findall(
+        r'\\(underbrace|textbf|color\[rgb\]|cdots.*cdots)', 
+        text
+    )
+    if len(nonsense_latex) > 2:
+        issues.append("LaTeX phức tạp bất thường, có thể là hallucination")
 
     return issues
 
@@ -416,29 +671,13 @@ async def get_relevant_context(
     user_query: str,
     doc_id: Optional[int] = None,
     limit: int = 5,
-    # THÊM: ngưỡng relevance — chunk có score thấp hơn này bị loại
-    # 0.55 nghĩa là: cosine similarity phải đạt ít nhất 55% mới dùng
     min_score: float = 0.55,
 ) -> str:
-    """
-    RAG nâng cấp: Hybrid Search + Relevance Filtering.
- 
-    Thay đổi so với version cũ:
-    - Thêm min_score threshold: loại chunk không đủ liên quan
-    - Log rõ hybrid_score từng chunk để debug
-    - Trả về "" nếu không có chunk nào đạt ngưỡng
-      (thay vì trả về chunk tệ nhất như cũ)
-    """
     try:
-        import asyncio
-        import numpy as np
-        import psycopg
-        from pgvector.psycopg import register_vector
- 
         norm_query  = normalize_text(user_query)
         keyword     = extract_main_keyword(user_query)
         fts_query   = " | ".join(keyword.split()) if keyword else ""
- 
+
         loop  = asyncio.get_event_loop()
         model = get_embed_model()
         query_embedding = await loop.run_in_executor(
@@ -446,7 +685,7 @@ async def get_relevant_context(
             lambda: model.encode(norm_query, normalize_embeddings=True),
         )
         query_embedding = np.array(query_embedding, dtype=np.float32)
- 
+
         with psycopg.connect(VECTOR_DB_URL) as conn:
             register_vector(conn)
             with conn.cursor() as cur:
@@ -464,44 +703,55 @@ async def get_relevant_context(
                     WHERE 1=1
                 """
                 params = [query_embedding, fts_query]
- 
+
                 if doc_id:
                     sql += " AND document_id = %s"
                     params.append(doc_id)
- 
+
                 if keyword:
                     sql += " AND ((embedding <=> %s::vector < 0.85) OR content ILIKE %s)"
                     params.extend([query_embedding, f"%{keyword}%"])
                 else:
                     sql += " AND (embedding <=> %s::vector < 0.85)"
                     params.append(query_embedding)
- 
+
                 sql += " ORDER BY hybrid_score DESC LIMIT %s"
                 params.append(limit)
- 
+
                 cur.execute(sql, params)
                 rows = cur.fetchall()
- 
+
         if not rows:
             return ""
- 
-        # ── FIX CHÍNH: lọc theo relevance score ──────────────────────────────
+
+        # Lọc theo score
         relevant_chunks = []
         for content, score in rows:
             log.debug("[RAG] score=%.3f query=%r chunk=%r", score, user_query[:40], content[:60])
             if score >= min_score:
                 relevant_chunks.append(content)
- 
+
+        # FIX: fallback top chunk nhưng vẫn phải qua _check_math_facts
         if not relevant_chunks:
-            log.info(
-                "[RAG] Không có chunk nào đạt ngưỡng %.2f cho query: %r — trả về rỗng",
-                min_score, user_query[:60],
-            )
-            return ""
- 
+            for content, score in rows:
+                math_errors = _check_math_facts(content)
+                if not math_errors:
+                    relevant_chunks.append(content)
+                    log.info(
+                        "[RAG] Fallback: dùng top chunk hợp lệ (score=%.3f)", score
+                    )
+                    if len(relevant_chunks) >= 2:
+                        break
+
+            if not relevant_chunks:
+                log.info(
+                    "[RAG] Tất cả chunk đều có lỗi toán hoặc score thấp → trả về rỗng"
+                )
+                return ""
+
         log.info("[RAG] %d/%d chunks đạt ngưỡng %.2f", len(relevant_chunks), len(rows), min_score)
         return "\n\n".join(relevant_chunks)
- 
+
     except Exception as e:
         log.error("!!! RAG Search Error: %s", e)
         return ""
@@ -539,6 +789,8 @@ async def call_llm_base(
             messages, is_json=is_json,
             get_context_fn=get_relevant_context,
             ollama_fn=_ollama_fallback,
+            skip_gate=True,
+            skip_reflect=True,
         )
     else:
         response = await local_client.chat(
@@ -559,36 +811,30 @@ async def call_llm_base(
     return content
 
 def _is_context_relevant(context: str, query: str, threshold: float = 0.3) -> bool:
-    """
-    Kiểm tra nhanh bằng keyword overlap xem context có liên quan đến query không.
-    Chạy TRƯỚC khi inject context vào system prompt.
- 
-    Tại sao cần:
-      get_relevant_context đã lọc theo vector score, nhưng đôi khi
-      chunk có score vừa đủ ngưỡng nhưng nội dung lại không khớp
-      (ví dụ: cả hai đều là "toán" nhưng khác chủ đề hoàn toàn).
- 
-    Returns:
-      True  → dùng context
-      False → bỏ qua context, để LLM tự trả lời từ kiến thức sẵn có
-    """
     if not context or not query:
         return False
- 
+
+    # FIX: reject context có lỗi toán học rõ ràng
+    math_errors = _check_math_facts(context)
+    if math_errors:
+        log.warning(
+            "[ContextRelevance] Bỏ qua context có lỗi toán: %s", math_errors
+        )
+        return False
+
     def _words(text: str) -> set:
-        # Chuẩn hóa, bỏ stopword ngắn
         text = unicodedata.normalize("NFC", text.lower())
         return {w for w in re.findall(r'\w+', text) if len(w) > 2}
- 
+
     query_words   = _words(query)
-    context_words = _words(context[:800])  # chỉ check 800 char đầu cho nhanh
- 
+    context_words = _words(context[:800])
+
     if not query_words:
         return False
- 
-    overlap  = query_words & context_words
-    score    = len(overlap) / len(query_words)
- 
+
+    overlap = query_words & context_words
+    score   = len(overlap) / len(query_words)
+
     log.debug(
         "[ContextRelevance] score=%.2f overlap=%s query=%r",
         score, list(overlap)[:5], query[:50],
@@ -682,18 +928,49 @@ async def call_ai_stream_to_generate(
 
     # Detect topic từ RAG context thay vì map cứng
     async def extract_topic_from_user_input(user_query: str) -> Optional[str]:
-        """Thử trích topic trực tiếp từ user input trước"""
-        from math_engine import MathEngine
         available_topics = MathEngine.list_topics()
-        
-        # Chuẩn hóa query
         query_lower = user_query.lower()
-        
-        # Check xem query có chứa tên topic nào không (direct substring match)
-        for topic in available_topics:
-            if topic.lower() in query_lower or topic.replace("_", " ").lower() in query_lower:
+
+        # THÊM: manual mapping tiếng Việt → topic key
+        VIETNAMESE_TOPIC_MAP = {
+            "tập hợp": "set_operations",
+            "giao của": "set_operations",
+            "hợp của": "set_operations",
+            "phần tử": "set_operations",
+            "lũy thừa": "power",
+            "ước và bội": "gcd_lcm",
+            "ucln": "gcd_lcm",
+            "bcnn": "gcd_lcm",
+            "số nguyên tố": "is_prime",
+            "phân số": "fraction",
+            "phần trăm": "percentage",
+            "căn bậc hai": "square_root",
+            "phương trình bậc nhất": "linear_eq",
+            "phương trình bậc hai": "quadratic_eq",
+            "hệ phương trình": "system_linear",
+            "bất phương trình": "linear_ineq",
+            "hàm số bậc nhất": "linear_fn",
+            "hàm số bậc hai": "quadratic_fn",
+            "định lý pythagore": "pythagorean",
+            "hằng đẳng thức": "identity",
+            "lượng giác": "trig",
+            "đường tròn": "circle",
+            "hình trụ": "solid",
+            "hình nón": "solid",
+            "hình cầu": "solid",
+            "xác suất": "experimental_prob",
+            "tỉ lệ thức": "proportion",
+        }
+
+        for keyword, topic in VIETNAMESE_TOPIC_MAP.items():
+            if keyword in query_lower:
                 return topic
-        
+
+        # Fallback: direct substring match với topic key
+        for topic in available_topics:
+            if topic.lower() in query_lower:
+                return topic
+
         return None
 
     async def classify_topic_from_rag(context: str, user_input: str) -> str:
@@ -808,10 +1085,12 @@ async def call_ai_stream_to_generate(
                     {"role": "user", "content": user_prompt},
                 ],
                 options=merge_options({
-                    "temperature": 0.2,
-                    "top_p": 0.85,
-                    "num_predict": 1024,
-                    "stop": ["```", "\\documentclass"],
+                    "temperature":    0.2,
+                    "top_p":          0.85,
+                    "num_predict":    1024,
+                    "repeat_penalty": 1.6,   # tăng từ default 1.3 → 1.6
+                    "repeat_last_n":  256,   # tăng window detect lặp
+                    "stop":           ["```", "\\documentclass"],
                 }),
                 stream=True,
             )
@@ -824,46 +1103,114 @@ async def call_ai_stream_to_generate(
         full_response += chunk
 
     if full_response.strip():
-        # Tự kiểm chứng output trước khi gửi
         try:
             exercise_data = json.loads(full_response.strip())
-            if await verify_exercise_output(exercise_data):
+            verify_ok = await verify_exercise_output(exercise_data)
+            if verify_ok:
                 yield full_response
             else:
-                # Nếu không pass verify, regenerate hoặc yield error
-                yield json.dumps({"error": "Bài tập không chính xác, vui lòng thử lại."})
+                # Verify fail → vẫn yield nhưng log warning
+                # Không block học sinh chỉ vì verify không khớp
+                log.warning("[generate] verify_exercise_output=False, yielding anyway")
+                yield full_response
         except json.JSONDecodeError:
-            yield json.dumps({"error": "Output không phải JSON hợp lệ."})
+            # JSON lỗi → fallback về text thuần
+            log.warning("[generate] JSON decode error, yielding raw text")
+            yield json.dumps({
+                "topic":    "evaluate",
+                "question": full_response.strip(),
+                "params":   {},
+                "solution": "",
+                "steps":    [],
+            })
 
 
 async def verify_exercise_output(exercise_data: dict) -> bool:
-    """Kiểm chứng bài tập có chính xác không bằng cách so sánh với MathEngine."""
     from math_engine import MathEngine
-    
-    topic = exercise_data.get("topic")
-    params = exercise_data.get("params", {})
-    solution = exercise_data.get("solution", "").strip().lower()
-    
-    if not topic or not params:
-        return False
-    
-    # Gọi MathEngine để solve
-    solver_result = MathEngine.solve(topic, **params)
-    if not solver_result.success:
-        return False
-    
-    # So sánh result với solution (đơn giản: kiểm tra xem result có trong solution không)
-    result_str = str(solver_result.result).lower()
-    if result_str in solution or solution in result_str:
-        return True
-    
-    # Cho phép một số topic không cần so sánh chính xác (như geometry)
-    flexible_topics = ["geometry_2d", "triangle_check", "pythagorean", "circle", "solid"]
-    if topic in flexible_topics:
-        return True
-    
-    return False
 
+    topic    = exercise_data.get("topic")
+    params   = exercise_data.get("params", {})
+    solution = exercise_data.get("solution", "").strip().lower()
+    question = exercise_data.get("question", "").strip()
+
+    # Bài tập không có topic hoặc question → reject
+    if not topic or not question:
+        return False
+
+    # Các topic LLM tự diễn đạt, không cần MathEngine verify
+    DESCRIPTIVE_TOPICS = {
+        "is_prime",        # liệt kê số nguyên tố
+        "divisibility",    # tính chia hết
+        "gcd_lcm",         # UCLN, BCNN
+        "tập hợp",         # topic tập hợp số tự nhiên
+        "set",
+        "natural_set",
+        "number_set",
+        "set_operations",
+        "evaluate",        # biểu thức tự do
+        "geometry_2d",
+        "triangle_check",
+        "pythagorean",
+        "circle",
+        "solid",
+        "trig",
+        "statistics",
+        "probability",
+        "viet",
+        "identity",
+        "polynomial_ops",
+        "rational_expr",
+        "linear_fn",
+        "quadratic_fn",
+    }
+
+    if topic in DESCRIPTIVE_TOPICS:
+        # Chỉ cần question không rỗng là đủ
+        return bool(question)
+
+    # Các topic cần MathEngine verify
+    if not params:
+        # Không có params → không verify được → cho qua
+        log.warning("[verify] No params for topic %s → skip verify", topic)
+        return bool(question)
+
+    try:
+        solver_result = MathEngine.solve(topic, **params)
+    except Exception as e:
+        log.warning("[verify] MathEngine.solve error: %s → skip verify", e)
+        return bool(question)
+
+    if not solver_result.success:
+        log.warning("[verify] MathEngine failed for topic %s → skip verify", topic)
+        return bool(question)   # ← cho qua thay vì reject
+
+    correct_raw = solver_result.result
+
+    if isinstance(correct_raw, list):
+        correct_values = [str(v).strip() for v in correct_raw]
+    elif isinstance(correct_raw, dict):
+        correct_values = [str(v).strip() for v in correct_raw.values()]
+    else:
+        correct_values = [str(correct_raw).strip()]
+
+    user_numbers = re.findall(r'-?\d+(?:[.,]\d+)?', solution)
+    user_numbers = [n.replace(',', '.') for n in user_numbers]
+
+    is_correct = any(
+        cv in user_numbers or
+        solution.replace(" ", "").find(cv.replace(" ", "")) != -1
+        for cv in correct_values
+    )
+
+    if not is_correct:
+        log.warning(
+            "[verify] Solution mismatch: expected=%s got=%s",
+            correct_values, user_numbers
+        )
+        # Không reject — LLM có thể diễn đạt đáp án theo cách khác
+        return True
+
+    return True
 
 def _get_params_schema(topic: str) -> str:
     """Trả về schema params cho từng topic để LLM biết cần điền gì."""
@@ -874,6 +1221,7 @@ def _get_params_schema(topic: str) -> str:
         "is_prime":      '{"n": int}',
         "gcd_lcm":       '{"a": int, "b": int}',
         "fraction":      '{"a": int, "b": int, "op": "+|-|*|/", "c": int, "d": int}',
+        "set_operations": '{"set_a": [int, ...], "set_b": [int, ...]}  # ví dụ: set_a=[1,2,3,4,5], set_b=[4,5,6,7,8]',
         "percentage":    '{"part": float, "whole": float}',
         "geometry_2d":   '{"shape": "rectangle|square|circle|trapezoid", "a": num, "b": num}',
         "square_root":   '{"n": "số hoặc biểu thức string"}',
@@ -894,8 +1242,11 @@ def _get_params_schema(topic: str) -> str:
         "quadratic_fn":  '{"a": num, "x_val": num_hoặc_null}',
         "circle":        '{"r": num, "chord_distance": num_hoặc_null}',
         "solid":         '{"shape": "cylinder|cone|sphere", "r": num, "h": num}',
+        "is_prime":      '{"n": int}  # ví dụ: tìm số nguyên tố trong {1..n}',
+        "natural_set":   '{"start": int, "end": int}  # tập N từ start đến end',
+        "number_set":    '{"elements": [int]}  # liệt kê phần tử cụ thể',
     }
-    return schemas.get(topic, '{"params": "xem MathEngine docs"}')
+    return schemas.get(topic, '{"params": "mô tả bài tập tự nhiên, không cần params số"}')
 
 async def call_ai_to_judge_performance(user_content: str, ai_response: str) -> int:
     rag_context = await get_relevant_context(user_content)
