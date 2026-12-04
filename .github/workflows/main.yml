@@ -1,0 +1,47 @@
+name: CI/CD Pipeline for Math Assistant
+
+on:
+  push:
+    branches: [ "main" ] # Hoặc "master" tùy theo nhánh bạn đang dùng
+  pull_request:
+    branches: [ "main" ]
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Run Docker Compose with Profile
+        # Kết nối GitHub Secrets với môi trường của máy ảo
+        env:
+          VITE_BACKEND_API_URL: ${{ secrets.VITE_BACKEND_API_URL }}
+          DB_USER: ${{ secrets.DB_USER }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          DB_PORT: ${{ secrets.DB_PORT }}
+          DB_SSLMODE: ${{ secrets.DB_SSLMODE }}
+          AI_SERVICE_URL: ${{ secrets.AI_SERVICE_URL }}
+          AI_INTERNAL_SERVICE_KEY: ${{ secrets.AI_INTERNAL_SERVICE_KEY }}
+        run: |
+          # Quan trọng: Phải có --profile services vì file compose của bạn dùng profiles
+          docker compose --profile services up -d --build
+
+      - name: Wait for Database Healthcheck
+        run: |
+          echo "Waiting for services to be healthy..."
+          sleep 20 # Cho phép Postgres và Backend khởi động xong
+
+      - name: Check Container Status
+        run: |
+          docker compose --profile services ps
+          
+      - name: View Container Logs on Failure
+        if: failure()
+        run: |
+          docker compose --profile services logs --tail=100
